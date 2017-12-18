@@ -2,15 +2,17 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/signal.h>
 #include "wiringPi.h"
+#include "wiringPiI2C.h"
 #include "requests.h"
 
 #define VERSION 1.0
-#define PRINT_I2C
+//#define PRINT_I2C
 #define PRINT_SENSOR
 
 //#define LOG_FILE_FOLDER "/home/pi/logs/"
@@ -34,7 +36,7 @@
 #define printSensor(ARGS...) do {} while (0)
 #endif 
 
-#define DISTANCE_INTERVAL	3
+#define DISTANCE_INTERVAL	1
 #define CURRENT_INTERVAL	1
 #define TEMP_HUMIDITY_INTERVAL	5
 
@@ -51,7 +53,7 @@
 #define GET_DISTANCE		3
 #define GET_TEMP_HUMIDITY	4
 #define GET_CURRENT		5 
-
+#define INIT    6
 #define EVENT           0x02
 #define LOOPBACK        0x03
 
@@ -93,11 +95,13 @@ int GetEvent(void);
 void UpdateSumpStats(void);
 int SendCmd(const unsigned char command, const unsigned char subcommand, const unsigned char type,
 		const unsigned char *dataBuf, const unsigned char dataSize);
+void setupAlarmThresholds(void);
+int getResponse(unsigned char *buf, int bufSize);
 unsigned long sumpRunTime_ms=0;
 unsigned long sumpRunCycles=0;
 struct request_list reqList;
 // jwd move timer stuff to different file
-
+unsigned char sequenceID=0;
 int verbose=1; // jwd change me
 /*
    for saving samples, combine sump distance with pump data. i.e.:
@@ -110,7 +114,7 @@ int verbose=1; // jwd change me
 
 int sendmail(const char *to, const char *from, const char *subject, const char *message) {
 	int retval = -1;
-	static warn_once=0;
+	static int warn_once=0;
 	FILE *mailpipe;
 
 	if (!to || !from) {
@@ -284,25 +288,39 @@ int getArduinoI2Cdata(unsigned char *buf, int size, const int fd) {
 	int retryCount=0;
 #define MAX_RETRY 500	
 	while (size && (rc >= 0) && (retryCount < MAX_RETRY)) {
+#if 0
+usleep(10000);
+#else
 		if(!digitalRead(ARDUINO_I2C_READY)) {
 			retryCount++;
 			usleep(2000); // wait 2ms for more data
 		}
-		else if((size--) && ((rc=wiringPiI2CRead(fd)) >= 0)) {
+		else 
+#endif
+		if((size--) && ((rc=wiringPiI2CRead(fd)) >= 0)) {
 			*buf++ = (unsigned char)rc;
 			printI2C("*%02x",rc);
 			bytesRead++;
 			retryCount=0;
 		}
 	}
-
-	if (rc >= 0) rc = bytesRead;
+	if (retryCount >= MAX_RETRY)
+	{
+		printf("I2c Error: timed out waiting for data ready\n");
+		rc = -2;
+	}
+	else if (rc < 0)
+	{
+		printf("Error reading from I2C device. rc = %d %s\n",rc,strerror(errno));
+	}
+	else if (rc >= 0) 
+		rc = bytesRead;
 	return rc;
 }
 
 int GetEvent(void) {
 	int rc, i;
-	unsigned char getEvent[]={START_BYTE,1,EVENT,0};
+	unsigned char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
 	char rspBuf[32]; // jwd fixme
 
 	getEvent[sizeof(getEvent)-1]= xor_cs(getEvent,sizeof(getEvent)-1);
@@ -402,24 +420,35 @@ int ReadSensorData(int sensorID) {
 
 int getResponse(unsigned char *buf, int bufSize) {
 	int rc;
-	unsigned char dataSize, rxCS, SB;
+	unsigned char dataSize, rxCS, SB,sequenceID;
+
 	if (((rc=getArduinoI2Cdata(&SB, 1, arduinoI2Cfd)) < 0) || (SB != START_BYTE)) {// 1) validate start byte
-		printf("Searching for 0x%02x but received 0x%02x\n",(unsigned char)START_BYTE,SB);	
+		if (rc >=0 )
+			printf("searching for 0x%02x but received 0x%02x\n",(unsigned char)START_BYTE,SB);	
+		else
+			printf("Error reading from I2C device\n");	
+//exit(-1);
+	}
+	else if ((rc=getArduinoI2Cdata(&sequenceID, 1, arduinoI2Cfd)) < 0) {// 3) get sequence 
+		printf("Error reading sequence ID: rc = %d\n",rc);	
 	}
 	else if ((rc=getArduinoI2Cdata(&dataSize, 1, arduinoI2Cfd)) < 0) {// 3) get data size
-		printf("Error reading data size\n");	
+		printf("Error reading data size: rc = %d\n",rc);	
 	}
 	else if ((dataSize > bufSize) || ((rc=getArduinoI2Cdata(buf,dataSize,arduinoI2Cfd)) < 0)) {
-		printf("Error block reading from device or invalid size\n");
+		if (rc < 0)
+			printf("Error block reading from device: rc = %d\n",rc);
+		else
+			printf("invalid size: expected < bufSize: %d received dataSize: %d\n",bufSize,dataSize);
 	}
 	else if((rc=getArduinoI2Cdata(&rxCS,1, arduinoI2Cfd)) < 0) {
-		printf("Error receiving cheksum from device\n");
+		printf("Error receiving cheksum from device: rc =  %d\n",rc);
 	}
 	else {
 		unsigned char calcCS=0;
 		int i;
 
-		calcCS = START_BYTE^(unsigned char)dataSize;
+		calcCS = START_BYTE^(unsigned char)dataSize^sequenceID;
 		for(i=0;i<dataSize; i++)
 			calcCS^=buf[i];
 		if (calcCS != rxCS) {
@@ -440,18 +469,20 @@ int SendCmd(const unsigned char command, const unsigned char subcommand, const u
 	unsigned char cs;
 	unsigned char *sendBuf;
 #define CS_SIZE		1
+#define SEQUENCE_BYTE_SIZE	1
 #define START_BYTE_SIZE	1
 #define DATA_SIZE_BYTE	1
-	sendBufSize = START_BYTE_SIZE + DATA_SIZE_BYTE + sizeof(command)+sizeof(subcommand)
+	sendBufSize = START_BYTE_SIZE + SEQUENCE_BYTE_SIZE + DATA_SIZE_BYTE + sizeof(command)+sizeof(subcommand)
 		+sizeof(type)+dataSize+CS_SIZE;
 	sendBuf = (unsigned char *)malloc(sendBufSize);
 	if (sendBuf) {
 		sendBuf[0]=START_BYTE;
-		sendBuf[1]=sizeof(command)+sizeof(subcommand)+sizeof(type)+dataSize;
-		sendBuf[2]=command;
-		sendBuf[3]=subcommand;
-		sendBuf[4]=type;
-		if (dataBuf) memcpy(&sendBuf[5],dataBuf,dataSize); // jwd rc?
+        	sendBuf[1]=sequenceID++;
+		sendBuf[2]=sizeof(command)+sizeof(subcommand)+sizeof(type)+dataSize;
+		sendBuf[3]=command;
+		sendBuf[4]=subcommand;
+		sendBuf[5]=type;
+		if (dataBuf) memcpy(&sendBuf[6],dataBuf,dataSize); // jwd rc?
 		cs = xor_cs(sendBuf,sendBufSize - 1);
 		sendBuf[sendBufSize-1] = cs;
 		rc = i2cWriteBlock(sendBuf,sendBufSize, arduinoI2Cfd);
@@ -463,8 +494,7 @@ int SendCmd(const unsigned char command, const unsigned char subcommand, const u
 		printf("failed to allocate memory\n");	
 		rc = -1;
 	}
-
-	return rc;
+return rc;
 }
 
 int EnableSensor(int sensorID, int timerDuration_ms) {
@@ -475,9 +505,15 @@ int EnableSensor(int sensorID, int timerDuration_ms) {
 
 	return SendCmd(SENSOR,ENABLE_TIMER,sensorID,timerBufTime,sizeof(timerBufTime)); 
 }
-
 int StopSensor(int sensorID) {
 	return 	SendCmd(SENSOR,DISABLE_TIMER,sensorID,0,0); 	
+}
+
+void initSensors(void)
+{
+	setupAlarmThresholds();
+	EnableSensor(DISTSENSOR1,710);	usleep(250000);
+	EnableSensor(CURRENTPROBE,200); usleep(250000);
 }
 
 void handle_event(struct request* a_request)
@@ -490,6 +526,10 @@ void handle_event(struct request* a_request)
 	}
 	else {
 		switch (a_request->number){
+			case INIT:
+				printf("initialize sensors\n");
+				initSensors();
+				break;
 			case GET_EVENT:
 				printf("Get Event: ");
 				while ((pioVal = digitalRead(ARDUINO_INT_PIO))==1)
@@ -746,14 +786,15 @@ int main( int argc, char * argv[] ) {
 
 	/* make sure we get any pending events */
 	add_request(&reqList,GET_EVENT, &reqList.request_mutex, &reqList.got_request);
+	
+	add_request(&reqList,INIT, &reqList.request_mutex, &reqList.got_request);
 
-	setupAlarmThresholds();
-
-	StopSensor(DISTSENSOR1); usleep(250000);
-	EnableSensor(DISTSENSOR1,2000);	usleep(250000);
-	StopSensor(CURRENTPROBE); usleep(250000);
+#if 0
+//	StopSensor(DISTSENSOR1); usleep(250000);
+	EnableSensor(DISTSENSOR1,710);	usleep(250000);
+//	StopSensor(CURRENTPROBE); usleep(250000);
 	EnableSensor(CURRENTPROBE,200); usleep(250000);
-
+#endif
 	/* start timers */
 	create_timer(DISTANCE_INTERVAL,distance_thread);
 	create_timer(CURRENT_INTERVAL,current_thread);
