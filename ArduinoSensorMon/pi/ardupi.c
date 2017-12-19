@@ -18,8 +18,10 @@
 //#define LOG_FILE_FOLDER "/home/pi/logs/"
 //#define ERROR_LOG		"error.txt"
 #define ERROR_LOG		stdout
-#define LAST_SUMP_DATA_FILE	"/var/tmp/sump_info.txt"
-#define LAST_TEMP_HUMIDITY_FILE	"/var/tmp/temp_humidity.txt"
+//#define LAST_SUMP_DATA_FILE	"/var/tmp/sump_info.txt"
+//#define LAST_TEMP_HUMIDITY_FILE	"/var/tmp/temp_humidity.txt"
+#define LAST_SUMP_DATA_FILE	"/var/www/html/rt_stats/sump_info.txt"
+#define LAST_TEMP_HUMIDITY_FILE	"/var/www/html/rt_stats/temp_humidity.txt"
 #define TEMP_HUMIDITY_LOG	"temp_humidity.txt"
 #define DISTANCE_LOG		"sump_distance.txt"
 #define SUMP_CYCLE_STAT_FILE	"sump_cycle_stat.txt"
@@ -534,7 +536,10 @@ void handle_event(struct request* a_request)
 				printf("Get Event: ");
 				while ((pioVal = digitalRead(ARDUINO_INT_PIO))==1)
 					while ((retryCounter++ < RETRY_MAX) && (GetEvent()<0))
-					{usleep(10000);}
+					{
+						printf("retry get event: %d\n",retryCounter);
+						usleep(10000);
+					}
 				break;
 			case GET_DISTANCE:
 				printf("Get Distance: ");
@@ -644,7 +649,7 @@ void setupAlarmThreshold(unsigned char sensorid, unsigned int th_low, unsigned i
 
 void setupAlarmThresholds(void) {
 #define CURRENT_LOW_TH_ma  100
-#define CURRENT_HIGH_TH_ma 120	
+#define CURRENT_HIGH_TH_ma 1000	
 #define DIST_LOW_TH_inches 0
 #define DIST_HIGH_TH_inches 24.58	
 
@@ -789,12 +794,6 @@ int main( int argc, char * argv[] ) {
 	
 	add_request(&reqList,INIT, &reqList.request_mutex, &reqList.got_request);
 
-#if 0
-//	StopSensor(DISTSENSOR1); usleep(250000);
-	EnableSensor(DISTSENSOR1,710);	usleep(250000);
-//	StopSensor(CURRENTPROBE); usleep(250000);
-	EnableSensor(CURRENTPROBE,200); usleep(250000);
-#endif
 	/* start timers */
 	create_timer(DISTANCE_INTERVAL,distance_thread);
 	create_timer(CURRENT_INTERVAL,current_thread);
