@@ -13,7 +13,7 @@
 
 #define VERSION 1.0
 //#define PRINT_I2C
-#define PRINT_SENSOR
+//#define PRINT_SENSOR
 
 //#define LOG_FILE_FOLDER "/home/pi/logs/"
 //#define ERROR_LOG		"error.txt"
@@ -25,7 +25,6 @@
 #define TEMP_HUMIDITY_LOG	"temp_humidity.txt"
 #define DISTANCE_LOG		"sump_distance.txt"
 #define SUMP_CYCLE_STAT_FILE	"sump_cycle_stat.txt"
-#define SENSOR_TO_BOTTOM_OF_WELL_INCHES 34 // make me a variable
 
 #ifdef PRINT_I2C 
 #define printI2C(ARGS...) printf(ARGS)
@@ -61,7 +60,7 @@
 
 #define CURRENTPROBE    0x01
 #define DISTSENSOR1     0x02
-#define TEMP_HUMIDITY   0x03 // jwd should I separate?
+#define TEMP_HUMIDITY   0x03
 #define USE_CS          (1 << 0)
 #define REQUEST_REPLY   (1 << 1)
 /*
@@ -89,21 +88,24 @@
 /* recall that wiring pi gpio's are strange. remember to run "gpio readall" to get the wiringpi designated pio */
 #define ARDUINO_INT_PIO	7 // gpio 4 according to pinout
 #define ARDUINO_I2C_READY 0 // gpio 17 according to pinout
+
+#define SENSOR_TO_BOTTOM_OF_WELL_INCHES 34
+
 char *logFolder; 
 char *emailAddressTo=NULL;
 char *emailAddressFrom=NULL;
 int arduinoI2Cfd;
 int GetEvent(void);
 void UpdateSumpStats(void);
-int SendCmd(const unsigned char command, const unsigned char subcommand, const unsigned char type,
-		const unsigned char *dataBuf, const unsigned char dataSize);
+int SendCmd(const char command, const char subcommand, const char type,
+		const char *dataBuf, const char dataSize);
 void setupAlarmThresholds(void);
-int getResponse(unsigned char *buf, int bufSize);
+int getResponse(char *buf, int bufSize);
 unsigned long sumpRunTime_ms=0;
 unsigned long sumpRunCycles=0;
 struct request_list reqList;
 // jwd move timer stuff to different file
-unsigned char sequenceID=0;
+char sequenceID=0;
 int verbose=1; // jwd change me
 /*
    for saving samples, combine sump distance with pump data. i.e.:
@@ -145,7 +147,7 @@ char * FormatTime(const time_t time, char *timeStr,const int bufsize) {
 
 	if (timeStr) {
 		info = localtime( &time );
-		strftime(timeStr, bufsize, "%Y-%m-%d %H:%M:%S %Z", info);
+		strftime(timeStr, bufsize, "%Y-%m-%d %H:%M:%S", info);
 	}
 	return timeStr;
 }
@@ -159,7 +161,7 @@ char * FormatDate(const time_t time, char *dateStr,const int bufsize) {
 	return dateStr;
 }
 
-int SaveSample(const time_t time, unsigned char *buf, unsigned int bufSize, char *basePath, char *fileName) {
+int SaveSample(const time_t time, char *buf, unsigned int bufSize, char *basePath, char *fileName) {
 	int Output_fd, rc=-1; char buffer [128]; char timeBuf[128]; char fullLogFileName[128];
 	struct stat st = {0};
 	char dateBuf[11];
@@ -168,7 +170,7 @@ int SaveSample(const time_t time, unsigned char *buf, unsigned int bufSize, char
 
 
 	// copy base path to file name buf
-	if (!basePath || ! strncpy(fullLogFileName,basePath,sizeof(fullLogFileName))){
+	if (!basePath || ! strncpy(fullLogFileName,basePath,sizeof(fullLogFileName))) {
 		printf("Error getting basepath\n");
 	}
 	else if(!FormatDate(time,dateBuf,sizeof(dateBuf))) {
@@ -182,7 +184,7 @@ int SaveSample(const time_t time, unsigned char *buf, unsigned int bufSize, char
 	}
 	else if ((stat(fullLogFileName, &st) == -1) && (mkdir(fullLogFileName, 0777)==-1)) {
 		mkdir(fullLogFileName, 0777);
-		printf("Error creating date folder %s\n");
+		printf("Error creating date folder\n");
 	}
 	else if (!strncat(fullLogFileName,fileName,sizeof(fullLogFileName))) {
 		printf("Error adding file name to path\n");
@@ -241,20 +243,18 @@ void create_timer(unsigned i,void (*func)(union sigval arg)) {
 	ts.it_interval.tv_nsec = 0;
 
 	status = timer_create(CLOCK_REALTIME, &se, &timer_id);
-	if (status == -1)
-		errno_abort("Create timer");
+	if (status == -1) errno_abort("Create timer");
 
 	// TODO maybe we'll need to have an array of itimerspec
 	status = timer_settime(timer_id, 0, &ts, 0);
-	if (status == -1)
-		errno_abort("Set timer");
+	if (status == -1) errno_abort("Set timer");
 }
 
 void arduinoInterrupt(void) {
 	add_request(&reqList,GET_EVENT, &reqList.request_mutex, &reqList.got_request);
 }
 
-int i2cWriteBlock(unsigned char * buf, int bytesToWrite, const int fd) {
+int i2cWriteBlock(char * buf, int bytesToWrite, const int fd) {
 	int rc=0;
 	int bytesWritten=0;
 	while((bytesToWrite--) && ((rc=wiringPiI2CWrite (fd,*buf++)) >= 0)) {
@@ -263,66 +263,61 @@ int i2cWriteBlock(unsigned char * buf, int bytesToWrite, const int fd) {
 #ifdef PRINT_I2C
 	{
 		int i;
-		unsigned char *bufStart=buf-bytesWritten;
-		for (i=0; i< bytesWritten;i++)
+		char *bufStart=buf-bytesWritten;
+		for (i=0; i< bytesWritten;i++) {
 			printI2C("%02x@",*bufStart++);
+		}
 		printI2C("\n");
 	}
 #endif	
-	if(rc<0){
+	if(rc<0) {
 		printf("writeblock failed rc=%d\n",rc);
 	}
 	if(rc>=0) rc = bytesWritten;
 	return rc;
 }
 
-unsigned char xor_cs (unsigned char *buf, int size) {
+char xor_cs (char *buf, int size) {
 	int i;
-	unsigned char cs=0;
-	for (i=0; i<(size);i++)
+	char cs=0;
+	for (i=0; i<(size);i++) {
 		cs^=buf[i];
-
+	}
 	return cs;
 }
 
-int getArduinoI2Cdata(unsigned char *buf, int size, const int fd) {
+int getArduinoI2Cdata(char *buf, int size, const int fd) {
 	int rc=0, bytesRead = 0;
 	int retryCount=0;
 #define MAX_RETRY 500	
 	while (size && (rc >= 0) && (retryCount < MAX_RETRY)) {
-#if 0
-usleep(10000);
-#else
 		if(!digitalRead(ARDUINO_I2C_READY)) {
 			retryCount++;
 			usleep(2000); // wait 2ms for more data
 		}
-		else 
-#endif
-		if((size--) && ((rc=wiringPiI2CRead(fd)) >= 0)) {
-			*buf++ = (unsigned char)rc;
+		else if((size--) && ((rc=wiringPiI2CRead(fd)) >= 0)) {
+			*buf++ = (char)rc;
 			printI2C("*%02x",rc);
 			bytesRead++;
 			retryCount=0;
 		}
 	}
-	if (retryCount >= MAX_RETRY)
-	{
+
+	if (retryCount >= MAX_RETRY) {
 		printf("I2c Error: timed out waiting for data ready\n");
 		rc = -2;
-	}
-	else if (rc < 0)
-	{
+	} else if (rc < 0) {
 		printf("Error reading from I2C device. rc = %d %s\n",rc,strerror(errno));
 	}
-	else if (rc >= 0) 
+	else if (rc >= 0) {
 		rc = bytesRead;
+	}
 	return rc;
 }
 
 int GetEvent(void) {
-	int rc, i;
-	unsigned char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
+	int rc;
+	char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
 	char rspBuf[32]; // jwd fixme
 
 	getEvent[sizeof(getEvent)-1]= xor_cs(getEvent,sizeof(getEvent)-1);
@@ -331,19 +326,23 @@ int GetEvent(void) {
 		rc = getResponse(rspBuf, sizeof(rspBuf));
 
 		if (rc >= 0) {
-			if (rspBuf[2] == DISTSENSOR1){
+			if (rspBuf[2] == DISTSENSOR1) {
 				int strSize;
-				char buf[64];
+				char buf[128];
 				int distance = ((rspBuf[3] << 8) | rspBuf[4]);
-				float percent_change;
-				strSize=snprintf(buf,sizeof(buf)-1,"water_height: %.2f sump_run_time: %.2fs sump_cycles: %lu\n",
-						(float)distance/100.,sumpRunTime_ms/1000.,sumpRunCycles);
+				float waterHeight;
+
+				// sensor measures distance to water. convert to height from bottom of well
+				waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
+				strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %lu\n",
+						waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
 				printSensor("%s",buf);
 				SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
 				sendmail(emailAddressTo,emailAddressFrom,"Sump Monitor WARNING!!\n",buf);
 			}
-			else if (rspBuf[2] == CURRENTPROBE){
+			else if (rspBuf[2] == CURRENTPROBE) {
 				unsigned long time_on = (rspBuf[3] << 24) | (rspBuf[4] << 16) | (rspBuf[5] << 8) | rspBuf[6];
+				// jwd grab timestamp here to indicate "last time ran"
 				sumpRunTime_ms+=time_on;
 				sumpRunCycles++;
 				printSensor("sump on: %lums total: %lums sump cycle count: %lu\n",time_on,sumpRunTime_ms,sumpRunCycles);
@@ -360,6 +359,17 @@ int writeToTempFile(char *buf, char *fileName) {
 		printf("failed to open %s",fileName);
 	}
 	else {
+		char timeBuf[128]; char dateBuf[11];
+		if(!FormatDate(time(NULL),dateBuf,sizeof(dateBuf))) {
+			printf("Error creating date string\n");
+		}
+		else if (!FormatTime(time(NULL),timeBuf,sizeof(timeBuf))) {
+			printf("Error creating time string\n");
+		}
+		else {
+			write (tmpFileFD,timeBuf,strlen(timeBuf)); write(tmpFileFD," ",1);
+
+		}
 		write (tmpFileFD, buf,strlen(buf));
 		close (tmpFileFD);
 	}
@@ -373,7 +383,7 @@ int ReadSensorData(int sensorID) {
 	if ((rc=SendCmd(SENSOR,READ,sensorID,0,0)) < 0) {
 		printf("Error sending read for sensor: %d\n",sensorID);
 	}
-	else if ((rc=getResponse(rspBuf, sizeof(rspBuf)))< 0){
+	else if ((rc=getResponse(rspBuf, sizeof(rspBuf)))< 0) {
 		printf("Error reading response for sensor: %d\n",sensorID);
 	}
 	else {
@@ -381,12 +391,14 @@ int ReadSensorData(int sensorID) {
 		switch(sensorID) {
 			case DISTSENSOR1:
 				{
-					int strSize,tmpFileFD;
-					char buf[64];
+					int strSize;
+					char buf[128];
 					int distance = ((rspBuf[3] << 8) | rspBuf[4]);
-
-					strSize=snprintf(buf,sizeof(buf)-1,"water_height: %.2f sump_run_time: %.2fs sump_cycles: %lu\n",
-							(float)distance/100.,sumpRunTime_ms/1000.,sumpRunCycles);
+					float waterHeight;
+					// sensor measures distance to water. convert to height from bottom of well
+					waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
+					strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %lu\n",
+							waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
 					printSensor("%s",buf);
 					SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
 
@@ -395,18 +407,25 @@ int ReadSensorData(int sensorID) {
 				break;
 			case CURRENTPROBE:
 				{
+					#ifdef PRINT_SENSOR
 					int current = ((rspBuf[3] << 8) | rspBuf[4]);
 					printSensor("sump current: %dmA\n",current);
+					#endif
 				}
 				break;
 			case TEMP_HUMIDITY:
 				{
 					int strSize;
-					char buf[64];
-					float temperature = (((rspBuf[3] << 8) | rspBuf[4]))/10.0;
-					float humidity = (((rspBuf[5] << 8) | rspBuf[6]))/10.0;
+					char buf[128];
+					float temperature = ((int16_t)((rspBuf[3] << 8) | rspBuf[4]))/100.0;
+					float humidity = ((int16_t)((rspBuf[5] << 8) | rspBuf[6]))/100.0;
 
-					strSize=snprintf(buf,sizeof(buf)-1,"temperature: %.1fF humidity: %.1f\%\n",
+					if ((humidity == 0.0) && (temperature == 0.)) {
+						printf("error reading temp/humidty sensor, discard value\n");
+						rc = -1;
+						break;
+					}
+					strSize=snprintf(buf,sizeof(buf),"temperature: %.2fF humidity: %.2f%%\n",
 							temperature,humidity);
 					printSensor("%s",buf);
 					SaveSample(time(NULL),buf,strSize,logFolder,TEMP_HUMIDITY_LOG);
@@ -420,16 +439,17 @@ int ReadSensorData(int sensorID) {
 	return rc;
 }
 
-int getResponse(unsigned char *buf, int bufSize) {
+int getResponse(char *buf, int bufSize) {
 	int rc;
-	unsigned char dataSize, rxCS, SB,sequenceID;
+	char dataSize, rxCS, SB,sequenceID;
 
 	if (((rc=getArduinoI2Cdata(&SB, 1, arduinoI2Cfd)) < 0) || (SB != START_BYTE)) {// 1) validate start byte
-		if (rc >=0 )
-			printf("searching for 0x%02x but received 0x%02x\n",(unsigned char)START_BYTE,SB);	
-		else
-			printf("Error reading from I2C device\n");	
-//exit(-1);
+		if (rc >=0 ) {
+			printf("searching for 0x%02x but received 0x%02x\n",(char)START_BYTE,SB);	
+		}
+		else {
+			printf("Error reading from I2C device\n");
+		}
 	}
 	else if ((rc=getArduinoI2Cdata(&sequenceID, 1, arduinoI2Cfd)) < 0) {// 3) get sequence 
 		printf("Error reading sequence ID: rc = %d\n",rc);	
@@ -438,21 +458,24 @@ int getResponse(unsigned char *buf, int bufSize) {
 		printf("Error reading data size: rc = %d\n",rc);	
 	}
 	else if ((dataSize > bufSize) || ((rc=getArduinoI2Cdata(buf,dataSize,arduinoI2Cfd)) < 0)) {
-		if (rc < 0)
+		if (rc < 0) {
 			printf("Error block reading from device: rc = %d\n",rc);
-		else
+		}
+		else {
 			printf("invalid size: expected < bufSize: %d received dataSize: %d\n",bufSize,dataSize);
+		}
 	}
 	else if((rc=getArduinoI2Cdata(&rxCS,1, arduinoI2Cfd)) < 0) {
 		printf("Error receiving cheksum from device: rc =  %d\n",rc);
 	}
 	else {
-		unsigned char calcCS=0;
+		char calcCS=0;
 		int i;
 
-		calcCS = START_BYTE^(unsigned char)dataSize^sequenceID;
-		for(i=0;i<dataSize; i++)
+		calcCS = START_BYTE^(char)dataSize^sequenceID;
+		for(i=0;i<dataSize; i++) {
 			calcCS^=buf[i];
+		}
 		if (calcCS != rxCS) {
 			printf("bad checksum. expected 0x%02x but received 0x%02x\n",rxCS,calcCS);
 			rc = -2; // create define?
@@ -462,24 +485,24 @@ int getResponse(unsigned char *buf, int bufSize) {
 	return rc;
 }
 
-int SendCmd(const unsigned char command, const unsigned char subcommand, const unsigned char type,
-		const unsigned char *dataBuf, const unsigned char dataSize) {
+int SendCmd(const char command, const char subcommand, const char type,
+		const char *dataBuf, const char dataSize) {
 	// <start byte> <size> <sensor> <sensor read> <sensor id>
 	// <start byte> <size> <command> <subcommand > <type> <data> <size>
 	int rc;
 	int sendBufSize;
-	unsigned char cs;
-	unsigned char *sendBuf;
+	char cs;
+	char *sendBuf;
 #define CS_SIZE		1
 #define SEQUENCE_BYTE_SIZE	1
 #define START_BYTE_SIZE	1
 #define DATA_SIZE_BYTE	1
 	sendBufSize = START_BYTE_SIZE + SEQUENCE_BYTE_SIZE + DATA_SIZE_BYTE + sizeof(command)+sizeof(subcommand)
 		+sizeof(type)+dataSize+CS_SIZE;
-	sendBuf = (unsigned char *)malloc(sendBufSize);
+	sendBuf = (char *)malloc(sendBufSize);
 	if (sendBuf) {
 		sendBuf[0]=START_BYTE;
-        	sendBuf[1]=sequenceID++;
+		sendBuf[1]=sequenceID++;
 		sendBuf[2]=sizeof(command)+sizeof(subcommand)+sizeof(type)+dataSize;
 		sendBuf[3]=command;
 		sendBuf[4]=subcommand;
@@ -488,19 +511,20 @@ int SendCmd(const unsigned char command, const unsigned char subcommand, const u
 		cs = xor_cs(sendBuf,sendBufSize - 1);
 		sendBuf[sendBufSize-1] = cs;
 		rc = i2cWriteBlock(sendBuf,sendBufSize, arduinoI2Cfd);
-		if (rc <0)
+		if (rc <0) {
 			printf("SendCmd write failed\n");
+		}
 		free(sendBuf);
 	}
 	else {
 		printf("failed to allocate memory\n");	
 		rc = -1;
 	}
-return rc;
+	return rc;
 }
 
 int EnableSensor(int sensorID, int timerDuration_ms) {
-	unsigned char timerBufTime[2];	
+	char timerBufTime[2];	
 
 	timerBufTime[0] = (timerDuration_ms >> 8) & 0xFF; 
 	timerBufTime[1] = timerDuration_ms & 0xFF; 
@@ -529,35 +553,31 @@ void handle_event(struct request* a_request)
 	else {
 		switch (a_request->number){
 			case INIT:
-				printf("initialize sensors\n");
 				initSensors();
 				break;
 			case GET_EVENT:
 				printf("Get Event: ");
-				while ((pioVal = digitalRead(ARDUINO_INT_PIO))==1)
-					while ((retryCounter++ < RETRY_MAX) && (GetEvent()<0))
-					{
+				while ((pioVal = digitalRead(ARDUINO_INT_PIO))==1) {
+					while ((retryCounter++ < RETRY_MAX) && (GetEvent()<0)) {
 						printf("retry get event: %d\n",retryCounter);
 						usleep(10000);
 					}
+				}
 				break;
 			case GET_DISTANCE:
-				printf("Get Distance: ");
-				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(DISTSENSOR1)<0)){
+				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(DISTSENSOR1)<0)) {
 					printf("retry get distance retry: %d\n",retryCounter);
 					usleep(10000);
 				}
 				break;
 			case GET_TEMP_HUMIDITY:
-				printf("Get Temperature and Humidity: ");
-				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(TEMP_HUMIDITY)<0)){
+				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(TEMP_HUMIDITY)<0)) {
 					printf("retry get temp humidity retry: %d\n",retryCounter);
 					usleep(10000);
 				}
 				break;
 			case GET_CURRENT:
-				printf("Get Current: ");
-				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(CURRENTPROBE)<0)){
+				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(CURRENTPROBE)<0)) {
 					printf("retry get current retry: %d\n",retryCounter);
 					usleep(10000);
 				}
@@ -590,12 +610,14 @@ void setupSumpData(void) {
 		char tag[16];
 		while( fscanf(pFile,"%s",tag) != EOF ) {
 			if( strncmp(tag,SUMP_CYCLE_FIELD,strlen(SUMP_CYCLE_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%ul",&sumpRunCycles) != 1)
+				if (fscanf(pFile,"%lu",&sumpRunCycles) != 1) {
 					printf("error storing saved sump cycle");
+				}
 			}
 			else if( strncmp(tag,SUMP_TIME_FIELD,strlen(SUMP_TIME_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%ul",&sumpRunTime_ms) != 1)
+				if (fscanf(pFile,"%lu",&sumpRunTime_ms) != 1) {
 					printf("error storing saved sump run time");
+				}
 			}
 		}
 		fclose(pFile);
@@ -627,17 +649,16 @@ void UpdateSumpStats(void) {
 int setupLogDir(char *logDir) {
 	int rc;
 	struct stat st = {0};
-	if ( (rc=stat(logDir, &st)) >= 0){ 
+	if ( (rc=stat(logDir, &st)) >= 0) { 
 		// directory already created
 	}
-	else if ((rc=mkdir(logDir, 0777))  == -1){ 
+	else if ((rc=mkdir(logDir, 0777))  == -1) { 
 		printf("error creating directory %s\n",logDir);
 	}
 	return rc;
 }
-void setupAlarmThreshold(unsigned char sensorid, unsigned int th_low, unsigned int th_high) {
-
-	unsigned char buf[4];
+void setupAlarmThreshold(char sensorid, unsigned int th_low, unsigned int th_high) {
+	char buf[4];
 
 	buf[0]=(th_low>>8)&0xFF;
 	buf[1]=th_low&0xFF;
@@ -653,12 +674,12 @@ void setupAlarmThresholds(void) {
 #define DIST_LOW_TH_inches 0
 #define DIST_HIGH_TH_inches 24.58	
 
-	setupAlarmThreshold(DISTSENSOR1,DIST_LOW_TH_inches*100.,DIST_HIGH_TH_inches*100.);
+	// jwd put me back; right now it's constant alarmage	setupAlarmThreshold(DISTSENSOR1,DIST_LOW_TH_inches*100.,DIST_HIGH_TH_inches*100.);
 	setupAlarmThreshold(CURRENTPROBE,CURRENT_LOW_TH_ma,CURRENT_HIGH_TH_ma);
 }
 
 void arduinoReset(int fd){
-	unsigned char flushBuf[32];
+	char flushBuf[32];
 	memset(flushBuf,0,sizeof(flushBuf));
 	i2cWriteBlock(flushBuf,sizeof(flushBuf), arduinoI2Cfd);
 	sleep(1);
@@ -676,12 +697,6 @@ void PrintSyntax( char *executableName ) {
 int main( int argc, char * argv[] ) {
 	const int deviceI2CAddress = 0x04;
 #define RSP_BUF_SIZE 16	
-	unsigned char rspBuf[RSP_BUF_SIZE];
-	int rspLength;
-	unsigned char timerBufTime[2];
-	unsigned int timerDuration=0x800;
-
-	int i=1; //jwd fix me too
 
 	if ( (argc > 1) &&  (((argv[1][0] == '/') || (argv[1][0] == '-')) && (argv[1][1] == '?'))) {
 		PrintSyntax(argv[0]);
@@ -722,7 +737,6 @@ int main( int argc, char * argv[] ) {
 						exit(-1);
 					}
 					break;
-
 				case 'l':
 					if ( argc >= numOptions) {
 						numOptions++;
@@ -739,18 +753,6 @@ int main( int argc, char * argv[] ) {
 						exit(-1);
 					}
 					break;
-#if 0
-				case 'v':
-					if ( argc >= numOptions) {
-						verbose=1;
-						numOptions++;
-					}
-					else {
-						PrintSyntax(argv[0]);
-						exit(-1);
-					}
-					break;
-#endif
 				default:
 					printf("\n%c%c is not a valid option",argv[numOptions][0],argv[numOptions][1]);
 					PrintSyntax(argv[0]);
@@ -791,13 +793,12 @@ int main( int argc, char * argv[] ) {
 
 	/* make sure we get any pending events */
 	add_request(&reqList,GET_EVENT, &reqList.request_mutex, &reqList.got_request);
-	
+
 	add_request(&reqList,INIT, &reqList.request_mutex, &reqList.got_request);
 
 	/* start timers */
 	create_timer(DISTANCE_INTERVAL,distance_thread);
-	create_timer(CURRENT_INTERVAL,current_thread);
+//	create_timer(CURRENT_INTERVAL,current_thread); // jwd consider taking me out
 	create_timer(TEMP_HUMIDITY_INTERVAL,temp_humidity_thread);
-
-	while (1) sleep (1);
+	(void)pthread_join(arduinoIntThread,NULL);
 }

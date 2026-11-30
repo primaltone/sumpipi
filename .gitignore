@@ -1,0 +1,23 @@
+
+# Compiler-generated files
+*.o
+*.a
+*.so
+
+# Application executables
+/ArduinoSensorMon/ardupi2
+/ArduinoSensorMon/pi/ardupi
+/ArduinoSensorMon/pi/ardupi-old
+/ArduinoSensorMon/pi/ardupi_tmp
+/ArduinoSensorMon/pi/ardupi-trixie
+/ArduinoSensorMon/pi/ardupi-trixie.*
+
+# Source backups
+*.bak
+*.bak2
+*.pre-buffer-fix
+
+# Build diagnostics and temporary files
+build-warnings.txt
+/ArduinoSensorMon/warn.txt
+/ArduinoSensorMon/tmp

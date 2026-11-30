@@ -1,0 +1,19 @@
+CC = gcc
+CFLAGS = -std=gnu11 -Wall -Wextra -O2 -pthread
+LDLIBS = -lwiringPi -pthread -lrt -lm
+
+TARGET = ardupi-trixie
+OBJS = ardupi.o requests.o
+
+.PHONY: all clean
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+ardupi.o: ardupi.c requests.h
+requests.o: requests.c requests.h
+
+clean:
+	$(RM) $(OBJS) $(TARGET)
