@@ -18,10 +18,9 @@ from monitor.queries.database import (
 
 from monitor.queries.time_range import QueryValidationError
 from monitor.queries.water import query_raw_water
-from monitor.queries.water_aggregate import (
-    query_water_aggregate,
-)
 
+
+from monitor.summary.query import query_optimized_water
 
 blueprint = Blueprint("water", __name__)
 
@@ -40,6 +39,8 @@ def water():
         ],
     }
 
+    data_source = "raw_observations"
+
     try:
         if options.resolution == "raw":
             points = query_raw_water(
@@ -48,8 +49,9 @@ def water():
                 **kwargs,
             )
         else:
-            points = query_water_aggregate(
+            points, data_source = query_optimized_water(
                 database,
+                current_app.config["SUMMARY_DATABASE"],
                 options.time_range,
                 options.bucket_seconds,
                 **kwargs,
@@ -98,7 +100,7 @@ def water():
         "bucket_seconds": options.bucket_seconds,
         "quality": options.quality,
         "point_count": len(points),
-        "data_source": "raw_observations",
+        "data_source": data_source,
         "average_method": (
             None if options.resolution == "raw"
             else "sample_weighted"
