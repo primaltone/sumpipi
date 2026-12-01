@@ -1,0 +1,29 @@
+[Unit]
+Description=SumpPi Historical Data Import
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=pi
+WorkingDirectory=/home/pi/source/sumpipi-dev
+Environment=PYTHONUNBUFFERED=1
+UMask=0027
+
+ExecStart=/usr/bin/python3 -m monitor.tasks.supervisor --name "SumpPi historical import" --notify --stall-seconds 900 -- /usr/bin/python3 -u -m monitor.db.import_cli --database /home/pi/data/sumppi.db --log-root /home/pi/logs --batch-size 20000
+
+ExecStopPost=/usr/bin/python3 -m monitor.tasks.outcome --name "SumpPi historical import" --notify
+
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUAccounting=yes
+MemoryAccounting=yes
+NoNewPrivileges=yes
+
+KillMode=mixed
+TimeoutStopSec=60
+Restart=no
+
+StandardOutput=append:/home/pi/logs/tasks/historical-import.log
+StandardError=inherit
