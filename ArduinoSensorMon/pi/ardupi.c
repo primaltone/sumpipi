@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
@@ -315,6 +316,36 @@ int getArduinoI2Cdata(char *buf, int size, const int fd) {
 	return rc;
 }
 
+/*
+ * Decode big-endian Arduino protocol values.
+ * Convert each byte before performing integer arithmetic.
+ */
+static uint16_t decode_u16_be(const char *buf)
+{
+    return (uint16_t)(
+        ((uint16_t)(uint8_t)buf[0] << 8) |
+         (uint16_t)(uint8_t)buf[1]
+    );
+}
+
+static int16_t decode_i16_be(const char *buf)
+{
+    uint16_t value = decode_u16_be(buf);
+
+    if (value <= INT16_MAX)
+        return (int16_t)value;
+
+    return (int16_t)((int32_t)value - 65536);
+}
+
+static uint32_t decode_u32_be(const char *buf)
+{
+    return ((uint32_t)(uint8_t)buf[0] << 24) |
+           ((uint32_t)(uint8_t)buf[1] << 16) |
+           ((uint32_t)(uint8_t)buf[2] << 8)  |
+            (uint32_t)(uint8_t)buf[3];
+}
+
 int GetEvent(void) {
 	int rc;
 	char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
@@ -338,7 +369,7 @@ int GetEvent(void) {
                 }
 				int strSize;
 				char buf[128];
-				int distance = ((rspBuf[3] << 8) | rspBuf[4]);
+				int distance = decode_u16_be(&rspBuf[3]);
 				float waterHeight;
 
 				// sensor measures distance to water. convert to height from bottom of well
@@ -354,7 +385,7 @@ int GetEvent(void) {
                     printf("Current event payload too short: %d bytes\n", rc);
                     return -1;
                 }
-				unsigned long time_on = (rspBuf[3] << 24) | (rspBuf[4] << 16) | (rspBuf[5] << 8) | rspBuf[6];
+				unsigned long time_on = decode_u32_be(&rspBuf[3]);
 				// jwd grab timestamp here to indicate "last time ran"
 				sumpRunTime_ms+=time_on;
 				sumpRunCycles++;
@@ -429,7 +460,7 @@ int ReadSensorData(int sensorID) {
 				{
 					int strSize;
 					char buf[128];
-					int distance = ((rspBuf[3] << 8) | rspBuf[4]);
+					int distance = decode_u16_be(&rspBuf[3]);
 					float waterHeight;
 					// sensor measures distance to water. convert to height from bottom of well
 					waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
@@ -444,7 +475,7 @@ int ReadSensorData(int sensorID) {
 			case CURRENTPROBE:
 				{
 					#ifdef PRINT_SENSOR
-					int current = ((rspBuf[3] << 8) | rspBuf[4]);
+					int current = decode_u16_be(&rspBuf[3]);
 					printSensor("sump current: %dmA\n",current);
 					#endif
 				}
@@ -453,8 +484,8 @@ int ReadSensorData(int sensorID) {
 				{
 					int strSize;
 					char buf[128];
-					float temperature = ((int16_t)((rspBuf[3] << 8) | rspBuf[4]))/100.0;
-					float humidity = ((int16_t)((rspBuf[5] << 8) | rspBuf[6]))/100.0;
+					float temperature = decode_i16_be(&rspBuf[3])/100.0;
+					float humidity = decode_i16_be(&rspBuf[5])/100.0;
 
 					if ((humidity == 0.0) && (temperature == 0.)) {
 						printf("error reading temp/humidty sensor, discard value\n");
