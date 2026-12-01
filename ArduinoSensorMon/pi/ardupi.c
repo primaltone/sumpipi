@@ -607,9 +607,36 @@ void initSensors(void)
 	EnableSensor(CURRENTPROBE,200); usleep(250000);
 }
 
+/*
+ * Process pending Arduino events with a bounded attempt budget.
+ * Return control to the request queue even if the interrupt
+ * remains asserted.
+ */
+#define EVENT_ATTEMPT_MAX 5
+
+static void processPendingEvents(void)
+{
+    int attempts = 0;
+
+    while (attempts < EVENT_ATTEMPT_MAX &&
+           digitalRead(ARDUINO_INT_PIO) == 1) {
+        attempts++;
+
+        if (GetEvent() < 0) {
+            printf("Retry get event: attempt %d of %d\n",
+                   attempts, EVENT_ATTEMPT_MAX);
+            usleep(10000);
+        }
+    }
+
+    if (digitalRead(ARDUINO_INT_PIO) == 1) {
+        printf("Arduino interrupt remains asserted after "
+               "%d event attempts\n", attempts);
+    }
+}
+
 void handle_event(struct request* a_request)
 {
-	int pioVal;
 	int retryCounter=0;
 #define RETRY_MAX 5
 	if (!a_request) {
@@ -621,15 +648,12 @@ void handle_event(struct request* a_request)
 				initSensors();
 				break;
 			case GET_EVENT:
-				printf("Get Event: ");
-				while ((pioVal = digitalRead(ARDUINO_INT_PIO))==1) {
-					while ((retryCounter++ < RETRY_MAX) && (GetEvent()<0)) {
-						printf("retry get event: %d\n",retryCounter);
-						usleep(10000);
-					}
-				}
+				processPendingEvents();
 				break;
 			case GET_DISTANCE:
+				/* Recover events without a new rising edge. */
+				if (digitalRead(ARDUINO_INT_PIO) == 1)
+					processPendingEvents();
 				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(DISTSENSOR1)<0)) {
 					printf("retry get distance retry: %d\n",retryCounter);
 					usleep(10000);
