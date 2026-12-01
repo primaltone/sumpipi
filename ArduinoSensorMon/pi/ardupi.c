@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -874,50 +875,263 @@ void handle_event(struct request* a_request)
 }
 #define SUMP_CYCLE_FIELD	"sump_cycle"
 #define SUMP_TIME_FIELD		"sump_run_time"
-void setupSumpData(void) {
-	FILE 	 *pFile;
-	char fullLogFileName[128];
+/*
+ * Do not overwrite persistent statistics if their
+ * original contents could not be loaded safely.
+ */
+static int sumpStatsWritable = 0;
 
-    if (join_path(fullLogFileName, sizeof(fullLogFileName),
-                  logFolder, SUMP_CYCLE_STAT_FILE) < 0) {
-        printf("Error constructing sump counter file path\n");
-    }
-	else if((pFile = fopen(fullLogFileName, "r")) == NULL ) {
-		printf("Warning: %s does not exist, initializing stats to zeros.\n",fullLogFileName); 
-	}
-	else {
-		char tag[16];
-		while( fscanf(pFile,"%s",tag) != EOF ) {
-			if( strncmp(tag,SUMP_CYCLE_FIELD,strlen(SUMP_CYCLE_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%lu",&sumpRunCycles) != 1) {
-					printf("error storing saved sump cycle");
-				}
-			}
-			else if( strncmp(tag,SUMP_TIME_FIELD,strlen(SUMP_TIME_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%lu",&sumpRunTime_ms) != 1) {
-					printf("error storing saved sump run time");
-				}
-			}
-		}
-		fclose(pFile);
-	}
-	printf("Initial Sump Cycle Count: %lu, Initial Sump Run Time: %lums\n",sumpRunCycles,sumpRunTime_ms);
+/*
+ * Parse one named unsigned decimal counter.
+ * Reject signs, overflow and unexpected trailing data.
+ */
+static int parse_counter_line(const char *line,
+                              const char *field,
+                              unsigned long *value)
+{
+    size_t fieldLength = strlen(field);
+    const char *p;
+    char *end;
+    unsigned long parsed;
+
+    if (strncmp(line, field, fieldLength) != 0 ||
+        line[fieldLength] != ':')
+        return -1;
+
+    p = line + fieldLength + 1;
+
+    while (*p == ' ' || *p == '\t')
+        p++;
+
+    if (*p < '0' || *p > '9')
+        return -1;
+
+    errno = 0;
+    parsed = strtoul(p, &end, 10);
+
+    if (errno == ERANGE || end == p)
+        return -1;
+
+    while (*end == ' ' || *end == '\t' ||
+           *end == '\r' || *end == '\n')
+        end++;
+
+    if (*end != '\0')
+        return -1;
+
+    *value = parsed;
+    return 0;
 }
-void UpdateSumpStats(void) {
-	FILE 	 *pFile;
-	char fullLogFileName[128];
 
-    if (join_path(fullLogFileName, sizeof(fullLogFileName),
-                  logFolder, SUMP_CYCLE_STAT_FILE) < 0) {
-        printf("Error constructing sump counter file path\n");
+/*
+ * Load both counters as a single logical record.
+ *
+ * Return:
+ *   0: valid counter file
+ *   1: file does not exist
+ *  -1: invalid file or read error
+ *
+ * Output values remain unchanged on failure.
+ */
+static int load_sump_counters(const char *fileName,
+                              unsigned long *cycles,
+                              unsigned long *runtime)
+{
+    FILE *fp;
+    char data[256];
+    char *line;
+    char *next;
+    size_t length;
+    unsigned long newCycles = 0;
+    unsigned long newRuntime = 0;
+    int haveCycles = 0;
+    int haveRuntime = 0;
+    int readError;
+
+    fp = fopen(fileName, "r");
+
+    if (!fp)
+        return errno == ENOENT ? 1 : -1;
+
+    length = fread(data, 1, sizeof(data), fp);
+
+    readError = ferror(fp);
+
+    if (fclose(fp) != 0)
+        readError = 1;
+
+    if (readError || length == 0 ||
+        length >= sizeof(data) ||
+        memchr(data, '\0', length) != NULL)
+        return -1;
+
+    data[length] = '\0';
+    line = data;
+
+    while (1) {
+        next = strchr(line, '\n');
+
+        if (next)
+            *next++ = '\0';
+
+        if (!haveCycles &&
+            parse_counter_line(line, SUMP_CYCLE_FIELD,
+                               &newCycles) == 0) {
+            haveCycles = 1;
+        }
+        else if (!haveRuntime &&
+                 parse_counter_line(line, SUMP_TIME_FIELD,
+                                    &newRuntime) == 0) {
+            haveRuntime = 1;
+        }
+        else {
+            return -1;
+        }
+
+        if (!next || !*next)
+            break;
+
+        line = next;
     }
-	else if((pFile = fopen(fullLogFileName, "w+")) == NULL ) {
-		printf("Error creating or opening %s\n",fullLogFileName); 
-	}
-	else {
-		fprintf(pFile,"%s:\t%lu\n%s:\t%lu\n",SUMP_CYCLE_FIELD,sumpRunCycles,SUMP_TIME_FIELD,sumpRunTime_ms);
-		fclose(pFile);
-	}
+
+    if (!haveCycles || !haveRuntime)
+        return -1;
+
+    *cycles = newCycles;
+    *runtime = newRuntime;
+
+    return 0;
+}
+
+/*
+ * Persist a complete counter record.
+ *
+ * Synchronize the temporary file before rename,
+ * then synchronize the containing directory.
+ */
+static int store_sump_counters(const char *directory,
+                               unsigned long cycles,
+                               unsigned long runtime)
+{
+    char fileName[128];
+    char temporary[256];
+    char record[128];
+    int length;
+    int fd;
+    int dirfd;
+    int result = -1;
+    int rc;
+
+    if (join_path(fileName, sizeof(fileName),
+                  directory, SUMP_CYCLE_STAT_FILE) < 0)
+        return -1;
+
+    length = snprintf(record, sizeof(record),
+                      "%s:\t%lu\n%s:\t%lu\n",
+                      SUMP_CYCLE_FIELD, cycles,
+                      SUMP_TIME_FIELD, runtime);
+
+    if (length < 0 || (size_t)length >= sizeof(record))
+        return -1;
+
+    rc = snprintf(temporary, sizeof(temporary),
+                  "%s.tmp.XXXXXX", fileName);
+
+    if (rc < 0 || (size_t)rc >= sizeof(temporary))
+        return -1;
+
+    dirfd = open(directory, O_RDONLY | O_DIRECTORY);
+
+    if (dirfd < 0)
+        return -1;
+
+    fd = mkstemp(temporary);
+
+    if (fd < 0) {
+        close(dirfd);
+        return -1;
+    }
+
+    if (fchmod(fd, 0644) == 0 &&
+        write_all(fd, record, (size_t)length) == 0 &&
+        fsync(fd) == 0)
+        result = 0;
+
+    if (close(fd) < 0)
+        result = -1;
+
+    if (result == 0) {
+        if (rename(temporary, fileName) < 0) {
+            result = -1;
+        }
+        else if (fsync(dirfd) < 0) {
+            fprintf(stderr,
+                    "Counter file replaced, but directory "
+                    "synchronization failed\n");
+            result = -1;
+        }
+    }
+
+    if (result < 0)
+        unlink(temporary);
+
+    if (close(dirfd) < 0)
+        result = -1;
+
+    return result;
+}
+
+void setupSumpData(void)
+{
+    char fileName[128];
+    int rc;
+
+    sumpStatsWritable = 0;
+
+    if (join_path(fileName, sizeof(fileName),
+                  logFolder, SUMP_CYCLE_STAT_FILE) < 0) {
+        fprintf(stderr, "Invalid sump counter path\n");
+        return;
+    }
+
+    rc = load_sump_counters(fileName,
+                            &sumpRunCycles,
+                            &sumpRunTime_ms);
+
+    if (rc == 1) {
+        fprintf(stderr,
+                "WARNING: Counter file missing: %s. "
+                "Persistent updates disabled until restored "
+                "or explicitly initialized.\n", fileName);
+    }
+    else if (rc < 0) {
+        fprintf(stderr,
+                "ERROR: Cannot load sump counters: %s. "
+                "Persistent updates disabled.\n", fileName);
+    }
+    else {
+        sumpStatsWritable = 1;
+    }
+
+    printf("Initial Sump Cycle Count: %lu, "
+           "Initial Sump Run Time: %lums\n",
+           sumpRunCycles, sumpRunTime_ms);
+}
+
+void UpdateSumpStats(void)
+{
+    if (!sumpStatsWritable) {
+        fprintf(stderr,
+                "WARNING: Persistent sump counter update skipped\n");
+        return;
+    }
+
+    if (store_sump_counters(logFolder,
+                            sumpRunCycles,
+                            sumpRunTime_ms) < 0) {
+        fprintf(stderr,
+                "ERROR: Failed to persist sump counters\n");
+    }
 }
 
 int setupLogDir(char *logDir) {
