@@ -162,34 +162,63 @@ char * FormatDate(const time_t time, char *dateStr,const int bufsize) {
 	return dateStr;
 }
 
+/*
+ * Join a directory and a relative path component.
+ * Destination must not overlap either input string.
+ * Return 0 on success or -1 on invalid input/truncation.
+ */
+static int join_path(char *dest, size_t capacity,
+                     const char *base, const char *component)
+{
+    size_t baseLength;
+    int length;
+
+    if (dest == NULL || capacity == 0)
+        return -1;
+
+    dest[0] = '\0';
+
+    if (base == NULL || component == NULL ||
+        base[0] == '\0' || component[0] == '\0' ||
+        component[0] == '/')
+        return -1;
+
+    baseLength = strlen(base);
+
+    length = snprintf(dest, capacity, "%s%s%s",
+                      base,
+                      base[baseLength - 1] == '/' ? "" : "/",
+                      component);
+
+    if (length < 0 || (size_t)length >= capacity) {
+        dest[0] = '\0';
+        return -1;
+    }
+
+    return 0;
+}
+
 int SaveSample(const time_t time, char *buf, unsigned int bufSize, char *basePath, char *fileName) {
 	int Output_fd, rc=-1; char buffer [128]; char timeBuf[128]; char fullLogFileName[128];
 	struct stat st = {0};
 	char dateBuf[11];
+	char dailyDirectory[128];
 
-	// yeah yeah yeah. ugly, but gotta get something in
-
-
-	// copy base path to file name buf
-	if (!basePath || ! strncpy(fullLogFileName,basePath,sizeof(fullLogFileName))) {
-		printf("Error getting basepath\n");
-	}
-	else if(!FormatDate(time,dateBuf,sizeof(dateBuf))) {
-		printf("Error creating date string\n");
-	}
-	else if (!strncat(fullLogFileName,dateBuf,sizeof(fullLogFileName))) {
-		printf("Error adding date to path\n");
-	}
-	else if (!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if ((stat(fullLogFileName, &st) == -1) && (mkdir(fullLogFileName, 0777)==-1)) {
-		mkdir(fullLogFileName, 0777);
-		printf("Error creating date folder\n");
-	}
-	else if (!strncat(fullLogFileName,fileName,sizeof(fullLogFileName))) {
-		printf("Error adding file name to path\n");
-	}
+    if (!FormatDate(time, dateBuf, sizeof(dateBuf))) {
+        printf("Error creating date string\n");
+    }
+    else if (join_path(dailyDirectory, sizeof(dailyDirectory),
+                       basePath, dateBuf) < 0) {
+        printf("Error constructing daily log directory\n");
+    }
+    else if (join_path(fullLogFileName, sizeof(fullLogFileName),
+                       dailyDirectory, fileName) < 0) {
+        printf("Error constructing log file path\n");
+    }
+    else if ((stat(dailyDirectory, &st) == -1) &&
+             (mkdir(dailyDirectory, 0777) == -1)) {
+        printf("Error creating date folder: %s\n", dailyDirectory);
+    }
 	else if((Output_fd = open(fullLogFileName, O_WRONLY | O_CREAT| O_APPEND, 0644)) < 0 ) {
 		printf("Error opening %s for write\n",fullLogFileName);
 	}
@@ -714,15 +743,10 @@ void setupSumpData(void) {
 	FILE 	 *pFile;
 	char fullLogFileName[128];
 
-	if (!logFolder || !strncpy(fullLogFileName,logFolder,sizeof(fullLogFileName))) {
-		printf(" Error getting log folder\n");
-	}
-	else if(!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if (!strncat(fullLogFileName,SUMP_CYCLE_STAT_FILE,sizeof(fullLogFileName))) {
-		printf("Error getting sump cycle stat file name\n");
-	}
+    if (join_path(fullLogFileName, sizeof(fullLogFileName),
+                  logFolder, SUMP_CYCLE_STAT_FILE) < 0) {
+        printf("Error constructing sump counter file path\n");
+    }
 	else if((pFile = fopen(fullLogFileName, "r")) == NULL ) {
 		printf("Warning: %s does not exist, initializing stats to zeros.\n",fullLogFileName); 
 	}
@@ -748,15 +772,10 @@ void UpdateSumpStats(void) {
 	FILE 	 *pFile;
 	char fullLogFileName[128];
 
-	if (!logFolder || !strncpy(fullLogFileName,logFolder,sizeof(fullLogFileName))) {
-		printf(" Error getting log folder\n");
-	}
-	else if(!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if (!strncat(fullLogFileName,SUMP_CYCLE_STAT_FILE,sizeof(fullLogFileName))) {
-		printf("Error getting sump cycle stat file name\n");
-	}
+    if (join_path(fullLogFileName, sizeof(fullLogFileName),
+                  logFolder, SUMP_CYCLE_STAT_FILE) < 0) {
+        printf("Error constructing sump counter file path\n");
+    }
 	else if((pFile = fopen(fullLogFileName, "w+")) == NULL ) {
 		printf("Error creating or opening %s\n",fullLogFileName); 
 	}

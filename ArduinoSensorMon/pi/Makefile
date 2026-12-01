@@ -23,3 +23,4 @@ test:
 	python3 tests/test_get_response.py
 	python3 tests/test_interrupt_handling.py
 	python3 tests/test_protocol_decode.py
+	python3 tests/test_join_path.py
