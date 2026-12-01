@@ -1,0 +1,7 @@
+#!/bin/sh
+
+PROJECT="$HOME/source/sumpipi-dev"
+
+cd "$PROJECT" || exit 1
+
+exec /usr/bin/python3 -m monitor.db.import_cli "$@"
