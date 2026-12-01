@@ -143,23 +143,108 @@ int sendmail(const char *to, const char *from, const char *subject, const char *
 	return retval;
 }
 
-char * FormatTime(const time_t time, char *timeStr,const int bufsize) {
-	struct tm *info;
+/*
+ * Write the complete buffer, retrying interrupted
+ * system calls and handling partial writes.
+ */
+static int write_all(int fd, const char *buf, size_t length)
+{
+    while (length > 0) {
+        ssize_t written = write(fd, buf, length);
 
-	if (timeStr) {
-		info = localtime( &time );
-		strftime(timeStr, bufsize, "%Y-%m-%d %H:%M:%S", info);
-	}
-	return timeStr;
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+
+            return -1;
+        }
+
+        if (written == 0) {
+            errno = EIO;
+            return -1;
+        }
+
+        buf += written;
+        length -= (size_t)written;
+    }
+
+    return 0;
 }
 
-char * FormatDate(const time_t time, char *dateStr,const int bufsize) {
-	struct tm *info;
-	if (dateStr) {
-		info = localtime( &time );
-		strftime(dateStr, bufsize, "%Y-%m-%d", info);
-	}
-	return dateStr;
+/*
+ * Replace a live statistics file atomically.
+ * Temporary file must reside on the same filesystem.
+ */
+static int replace_live_file(const char *fileName,
+                             const char *buf,
+                             size_t length)
+{
+    char temporary[256];
+    int fd;
+    int rc;
+    int result = -1;
+
+    if (!fileName || !fileName[0] || !buf)
+        return -1;
+
+    rc = snprintf(temporary, sizeof(temporary),
+                  "%s.tmp.XXXXXX", fileName);
+
+    if (rc < 0 || (size_t)rc >= sizeof(temporary))
+        return -1;
+
+    fd = mkstemp(temporary);
+
+    if (fd < 0)
+        return -1;
+
+    if (fchmod(fd, 0644) == 0 &&
+        write_all(fd, buf, length) == 0)
+        result = 0;
+
+    if (close(fd) < 0)
+        result = -1;
+
+    if (result == 0 &&
+        rename(temporary, fileName) < 0)
+        result = -1;
+
+    if (result < 0)
+        unlink(temporary);
+
+    return result;
+}
+
+char * FormatTime(const time_t time, char *timeStr,
+                  const int bufsize)
+{
+    struct tm info;
+
+    if (!timeStr || bufsize <= 0)
+        return NULL;
+
+    if (!localtime_r(&time, &info) ||
+        strftime(timeStr, bufsize,
+                 "%Y-%m-%d %H:%M:%S", &info) == 0)
+        return NULL;
+
+    return timeStr;
+}
+
+char * FormatDate(const time_t time, char *dateStr,
+                  const int bufsize)
+{
+    struct tm info;
+
+    if (!dateStr || bufsize <= 0)
+        return NULL;
+
+    if (!localtime_r(&time, &info) ||
+        strftime(dateStr, bufsize,
+                 "%Y-%m-%d", &info) == 0)
+        return NULL;
+
+    return dateStr;
 }
 
 /*
@@ -198,39 +283,82 @@ static int join_path(char *dest, size_t capacity,
     return 0;
 }
 
-int SaveSample(const time_t time, char *buf, unsigned int bufSize, char *basePath, char *fileName) {
-	int Output_fd, rc=-1; char buffer [128]; char timeBuf[128]; char fullLogFileName[128];
-	struct stat st = {0};
-	char dateBuf[11];
-	char dailyDirectory[128];
+int SaveSample(const time_t time, char *buf,
+               unsigned int bufSize,
+               char *basePath, char *fileName)
+{
+    int fd;
+    int length;
+    int result;
+    char buffer[256];
+    char timeBuf[32];
+    char dateBuf[11];
+    char dailyDirectory[128];
+    char fullLogFileName[128];
+    struct stat st;
 
-    if (!FormatDate(time, dateBuf, sizeof(dateBuf))) {
-        printf("Error creating date string\n");
+    if (!buf || bufSize == 0 ||
+        bufSize >= sizeof(buffer) ||
+        memchr(buf, '\0', bufSize) != NULL) {
+        fprintf(stderr, "Invalid log record length\n");
+        return -1;
     }
-    else if (join_path(dailyDirectory, sizeof(dailyDirectory),
-                       basePath, dateBuf) < 0) {
-        printf("Error constructing daily log directory\n");
+
+    if (!FormatDate(time, dateBuf, sizeof(dateBuf)) ||
+        !FormatTime(time, timeBuf, sizeof(timeBuf))) {
+        fprintf(stderr, "Error formatting log timestamp\n");
+        return -1;
     }
-    else if (join_path(fullLogFileName, sizeof(fullLogFileName),
-                       dailyDirectory, fileName) < 0) {
-        printf("Error constructing log file path\n");
+
+    length = snprintf(buffer, sizeof(buffer),
+                      "%s %.*s", timeBuf,
+                      (int)bufSize, buf);
+
+    if (length < 0 || (size_t)length >= sizeof(buffer)) {
+        fprintf(stderr, "Log record exceeds buffer capacity\n");
+        return -1;
     }
-    else if ((stat(dailyDirectory, &st) == -1) &&
-             (mkdir(dailyDirectory, 0777) == -1)) {
-        printf("Error creating date folder: %s\n", dailyDirectory);
+
+    if (join_path(dailyDirectory, sizeof(dailyDirectory),
+                  basePath, dateBuf) < 0 ||
+        join_path(fullLogFileName, sizeof(fullLogFileName),
+                  dailyDirectory, fileName) < 0) {
+        fprintf(stderr, "Error constructing log path\n");
+        return -1;
     }
-	else if((Output_fd = open(fullLogFileName, O_WRONLY | O_CREAT| O_APPEND, 0644)) < 0 ) {
-		printf("Error opening %s for write\n",fullLogFileName);
-	}
-	else if (!FormatTime(time,timeBuf,sizeof(timeBuf))) {
-		printf("Error creating time string\n");
-	}
-	else {
-		snprintf(buffer, sizeof(buffer),"%s %s", timeBuf,buf);
-		rc = write (Output_fd, &buffer,strlen(buffer));
-		close (Output_fd);
-	}
-	return rc;
+
+    if (stat(dailyDirectory, &st) < 0) {
+        if (mkdir(dailyDirectory, 0777) < 0 &&
+            errno != EEXIST) {
+            perror("Creating daily log directory");
+            return -1;
+        }
+    }
+    else if (!S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "Log path is not a directory\n");
+        return -1;
+    }
+
+    fd = open(fullLogFileName,
+              O_WRONLY | O_CREAT | O_APPEND, 0644);
+
+    if (fd < 0) {
+        perror("Opening historical log");
+        return -1;
+    }
+
+    result = write_all(fd, buffer, (size_t)length);
+
+    if (close(fd) < 0)
+        result = -1;
+
+    if (result < 0) {
+        fprintf(stderr, "Error writing historical log: %s\n",
+                fullLogFileName);
+        return -1;
+    }
+
+    return length;
 }
 
 void err_abort(int status, char* message) {
@@ -426,27 +554,34 @@ int GetEvent(void) {
 	return rc;
 }
 
-int writeToTempFile(char *buf, char *fileName) {
-	int tmpFileFD = open(fileName, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (tmpFileFD < 0) {
-		printf("failed to open %s",fileName);
-	}
-	else {
-		char timeBuf[128]; char dateBuf[11];
-		if(!FormatDate(time(NULL),dateBuf,sizeof(dateBuf))) {
-			printf("Error creating date string\n");
-		}
-		else if (!FormatTime(time(NULL),timeBuf,sizeof(timeBuf))) {
-			printf("Error creating time string\n");
-		}
-		else {
-			write (tmpFileFD,timeBuf,strlen(timeBuf)); write(tmpFileFD," ",1);
+int writeToTempFile(char *buf, char *fileName)
+{
+    char timeBuf[32];
+    char record[256];
+    int length;
 
-		}
-		write (tmpFileFD, buf,strlen(buf));
-		close (tmpFileFD);
-	}
-	return tmpFileFD;
+    if (!buf || !fileName)
+        return -1;
+
+    if (!FormatTime(time(NULL), timeBuf, sizeof(timeBuf)))
+        return -1;
+
+    length = snprintf(record, sizeof(record),
+                      "%s %s", timeBuf, buf);
+
+    if (length < 0 || (size_t)length >= sizeof(record)) {
+        fprintf(stderr, "Live statistics record too long\n");
+        return -1;
+    }
+
+    if (replace_live_file(fileName, record,
+                          (size_t)length) < 0) {
+        fprintf(stderr, "Error updating live file: %s\n",
+                fileName);
+        return -1;
+    }
+
+    return 0;
 }
 
 int ReadSensorData(int sensorID) {
