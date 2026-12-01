@@ -42,3 +42,5 @@ Legacy sumpipi identifiers remain until a controlled migration.
 - [Command-line access](command-line.md)
 - [SQL reference](sql-reference.md)
 - [Historical incident register](historical-incidents.md)
+
+- [Historical record parser](historical-parser.md)

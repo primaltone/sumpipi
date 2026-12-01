@@ -128,3 +128,26 @@ database, monitoring and dashboard are established.
 Decision: retain existing alarm thresholds until
 historical replay and false-alarm evaluation justify
 changes.
+
+## Historical parser
+
+Decision: separate strict parsing from historical
+record recovery and sensor-quality classification.
+
+Decision: support legitimate early log format
+variations without modifying original ASCII files.
+
+Decision: use exact scaled integer conversions.
+
+Decision: cache daily timezone offsets within
+the validated 2017-2026 historical range.
+
+Retain the original timestamp resolution algorithm
+for transition days, unsupported dates and
+regression testing.
+
+Measured execution time reduction: 21.1 percent.
+
+Decision: defer recovery of NULL-prefixed and
+concatenated records until raw import provenance
+and error preservation are established.
