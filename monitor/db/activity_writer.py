@@ -106,7 +106,9 @@ def reconstruct_database(
     config=None,
     resolutions=None,
     log_root=DEFAULT_LOG_ROOT,
-    fast_path=True
+    fast_path=True,
+    progress=None,
+    progress_seconds=60
 ):
 
     if db.in_transaction:
@@ -120,7 +122,12 @@ def reconstruct_database(
     resolutions = dict(resolutions or {})
     applied_resolutions = set()
 
+    if progress_seconds <= 0:
+        raise ValueError("Invalid progress interval")
+
     started = monotonic()
+    last_report = started
+    expected_observations = 0
 
     observations = 0
     activity_records = 0
@@ -135,6 +142,48 @@ def reconstruct_database(
     segment_id = None
     segment_number = 0
 
+    def report(phase, *, force=False):
+        nonlocal last_report
+
+        if progress is None:
+            return
+
+        now = monotonic()
+
+        if not force and now - last_report < progress_seconds:
+            return
+
+        elapsed = now - started
+        rate = observations / elapsed if elapsed > 0 else 0
+
+        remaining = max(
+            0, expected_observations - observations
+        )
+
+        progress({
+            "phase": phase,
+            "observations": observations,
+            "expected_observations": expected_observations,
+            "percent": (
+                100 * observations / expected_observations
+                if expected_observations else None
+            ),
+            "observations_per_second": rate,
+            "elapsed_seconds": elapsed,
+            "eta_seconds": (
+                remaining / rate if rate > 0 else None
+            ),
+            "accepted_cycles": accepted_cycles,
+            "accepted_runtime_ms": accepted_runtime_ms,
+            "provisional_cycles": provisional_cycles,
+            "provisional_runtime_ms": provisional_runtime_ms,
+            "activity_records": activity_records,
+            "discontinuities": discontinuities,
+            "segments": segment_number,
+        })
+
+        last_report = now
+
     db.execute("BEGIN IMMEDIATE")
 
     try:
@@ -145,6 +194,15 @@ def reconstruct_database(
             WHERE sensor_type = 'water'
             ORDER BY log_date, relative_path
         """).fetchall()
+
+        expected_observations = db.execute("""
+            SELECT COALESCE(SUM(valid_records), 0)
+            FROM source_files
+            WHERE sensor_type = 'water'
+              AND import_status = 'complete'
+        """).fetchone()[0]
+
+        report("scanning", force=True)
 
         source_positions = {
             row["id"]: position
@@ -188,6 +246,10 @@ def reconstruct_database(
         """)
 
         for row in rows:
+
+            if progress is not None:
+                if observations % 4096 == 0:
+                    report("scanning")
 
             observations += 1
 
@@ -514,6 +576,14 @@ def reconstruct_database(
             accepted_runtime_ms + provisional_runtime_ms
             == engine.total_runtime_ms
         )
+
+        if observations != expected_observations:
+            raise RuntimeError(
+                "Water observation count does not match "
+                "the source registry"
+            )
+
+        report("committing", force=True)
 
         db.commit()
 

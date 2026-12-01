@@ -57,7 +57,13 @@ def format_duration(seconds):
 
 
 def supervise(name, command, *, notifications=False,
-              stall_seconds=600):
+              stall_seconds=600,
+              partial_exit_code=None):
+
+    if partial_exit_code is not None:
+        if not 1 <= partial_exit_code <= 125:
+            raise ValueError("Invalid partial exit code")
+
 
     start = time.monotonic()
     last_output = start
@@ -212,6 +218,25 @@ def supervise(name, command, *, notifications=False,
             log(f"Task stopped after {elapsed}.")
             return 130
 
+        if (
+            partial_exit_code is not None
+            and returncode == partial_exit_code
+        ):
+            log(
+                f"Task completed with partial results "
+                f"after {elapsed}; review required."
+            )
+
+            alert(
+                f"{name} committed partial results "
+                f"after {elapsed}. "
+                "Historical coverage requires review.",
+                priority="high",
+                tags=("warning",)
+            )
+
+            return returncode
+
         if returncode != 0:
 
             log(
@@ -277,6 +302,13 @@ def main():
     )
 
     parser.add_argument(
+        "--partial-exit-code",
+        type=int,
+        default=None,
+        help="Child exit code indicating committed partial results"
+    )
+
+    parser.add_argument(
         "command",
         nargs=argparse.REMAINDER
     )
@@ -294,11 +326,16 @@ def main():
     if args.stall_seconds < 1:
         parser.error("Invalid stall interval")
 
+    if args.partial_exit_code is not None:
+        if not 1 <= args.partial_exit_code <= 125:
+            parser.error("Invalid partial exit code")
+
     return supervise(
         args.name,
         command,
         notifications=args.notify,
-        stall_seconds=args.stall_seconds
+        stall_seconds=args.stall_seconds,
+        partial_exit_code=args.partial_exit_code
     )
 
 

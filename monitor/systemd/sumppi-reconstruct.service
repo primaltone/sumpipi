@@ -1,0 +1,33 @@
+[Unit]
+Description=SumpPi Historical Pump Reconstruction
+After=network-online.target sumppi-import.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-reconstruct-runtime
+Environment=PYTHONUNBUFFERED=1
+UMask=0027
+
+ExecStartPre=/usr/bin/python3 -m monitor.db.reconstruct_preflight
+
+ExecStart=/usr/bin/python3 -m monitor.tasks.supervisor --name "SumpPi historical reconstruction (estimated 1.5-2 hours)" --notify --stall-seconds 900 --partial-exit-code 2 -- /usr/bin/python3 -u -m monitor.db.reconstruct_cli --database /home/pi/data/sumppi.db --log-root /home/pi/logs --progress-seconds 60 --notify-hours 1
+
+ExecStopPost=/usr/bin/python3 -m monitor.tasks.outcome --name "SumpPi historical reconstruction" --notify
+
+SuccessExitStatus=2
+
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUAccounting=yes
+MemoryAccounting=yes
+NoNewPrivileges=yes
+
+KillMode=mixed
+TimeoutStopSec=60
+Restart=no
+
+StandardOutput=append:/home/pi/logs/tasks/historical-reconstruction.log
+StandardError=inherit
