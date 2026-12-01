@@ -1,5 +1,6 @@
 #include <limits.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
@@ -103,8 +104,8 @@ int SendCmd(const char command, const char subcommand, const char type,
 		const char *dataBuf, const char dataSize);
 void setupAlarmThresholds(void);
 int getResponse(char *buf, int bufSize);
-unsigned long sumpRunTime_ms=0;
-unsigned long sumpRunCycles=0;
+uint64_t sumpRunTime_ms=0;
+uint64_t sumpRunCycles=0;
 struct request_list reqList;
 // jwd move timer stuff to different file
 char sequenceID=0;
@@ -504,6 +505,27 @@ static uint32_t decode_u32_be(const char *buf)
             (uint32_t)(uint8_t)buf[3];
 }
 
+
+/*
+ * Apply one completed pump event without allowing
+ * either lifetime counter to wrap.
+ *
+ * Both counters remain unchanged on overflow.
+ */
+static int accumulate_sump_event(uint64_t *cycles,
+                                 uint64_t *runtime,
+                                 uint32_t duration)
+{
+    if (*cycles == UINT64_MAX ||
+        *runtime > UINT64_MAX - (uint64_t)duration)
+        return -1;
+
+    *cycles += UINT64_C(1);
+    *runtime += (uint64_t)duration;
+
+    return 0;
+}
+
 int GetEvent(void) {
 	int rc;
 	char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
@@ -532,8 +554,12 @@ int GetEvent(void) {
 
 				// sensor measures distance to water. convert to height from bottom of well
 				waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
-				strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %lu\n",
+				strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %" PRIu64 "\n",
 						waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
+				if (strSize < 0 || (size_t)strSize >= sizeof(buf)) {
+				    fprintf(stderr, "Sensor record formatting failed\n");
+				    return -1;
+				}
 				printSensor("%s",buf);
 				SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
 				sendmail(emailAddressTo,emailAddressFrom,"Sump Monitor WARNING!!\n",buf);
@@ -543,11 +569,15 @@ int GetEvent(void) {
                     printf("Current event payload too short: %d bytes\n", rc);
                     return -1;
                 }
-				unsigned long time_on = decode_u32_be(&rspBuf[3]);
+				uint32_t time_on = decode_u32_be(&rspBuf[3]);
 				// jwd grab timestamp here to indicate "last time ran"
-				sumpRunTime_ms+=time_on;
-				sumpRunCycles++;
-				printSensor("sump on: %lums total: %lums sump cycle count: %lu\n",time_on,sumpRunTime_ms,sumpRunCycles);
+				if (accumulate_sump_event(&sumpRunCycles,
+				                          &sumpRunTime_ms,
+				                          time_on) < 0) {
+				    fprintf(stderr, "Lifetime sump counter overflow\n");
+				    return -1;
+				}
+				printSensor("sump on: %" PRIu32 "ms total: %" PRIu64 "ms sump cycle count: %" PRIu64 "\n",time_on,sumpRunTime_ms,sumpRunCycles);
 				UpdateSumpStats();
 			}
 		}
@@ -629,8 +659,12 @@ int ReadSensorData(int sensorID) {
 					float waterHeight;
 					// sensor measures distance to water. convert to height from bottom of well
 					waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
-					strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %lu\n",
+					strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %" PRIu64 "\n",
 							waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
+					if (strSize < 0 || (size_t)strSize >= sizeof(buf)) {
+					    fprintf(stderr, "Sensor record formatting failed\n");
+					    return -1;
+					}
 					printSensor("%s",buf);
 					SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
 
@@ -659,6 +693,10 @@ int ReadSensorData(int sensorID) {
 					}
 					strSize=snprintf(buf,sizeof(buf),"temperature: %.2fF humidity: %.2f%%\n",
 							temperature,humidity);
+					if (strSize < 0 || (size_t)strSize >= sizeof(buf)) {
+					    fprintf(stderr, "Sensor record formatting failed\n");
+					    return -1;
+					}
 					printSensor("%s",buf);
 					SaveSample(time(NULL),buf,strSize,logFolder,TEMP_HUMIDITY_LOG);
 					writeToTempFile(buf, LAST_TEMP_HUMIDITY_FILE);
@@ -887,12 +925,12 @@ static int sumpStatsWritable = 0;
  */
 static int parse_counter_line(const char *line,
                               const char *field,
-                              unsigned long *value)
+                              uint64_t *value)
 {
     size_t fieldLength = strlen(field);
     const char *p;
     char *end;
-    unsigned long parsed;
+    uintmax_t parsed;
 
     if (strncmp(line, field, fieldLength) != 0 ||
         line[fieldLength] != ':')
@@ -907,9 +945,9 @@ static int parse_counter_line(const char *line,
         return -1;
 
     errno = 0;
-    parsed = strtoul(p, &end, 10);
+    parsed = strtoumax(p, &end, 10);
 
-    if (errno == ERANGE || end == p)
+    if (errno == ERANGE || end == p || parsed > UINT64_MAX)
         return -1;
 
     while (*end == ' ' || *end == '\t' ||
@@ -919,7 +957,7 @@ static int parse_counter_line(const char *line,
     if (*end != '\0')
         return -1;
 
-    *value = parsed;
+    *value = (uint64_t)parsed;
     return 0;
 }
 
@@ -934,16 +972,16 @@ static int parse_counter_line(const char *line,
  * Output values remain unchanged on failure.
  */
 static int load_sump_counters(const char *fileName,
-                              unsigned long *cycles,
-                              unsigned long *runtime)
+                              uint64_t *cycles,
+                              uint64_t *runtime)
 {
     FILE *fp;
     char data[256];
     char *line;
     char *next;
     size_t length;
-    unsigned long newCycles = 0;
-    unsigned long newRuntime = 0;
+    uint64_t newCycles = 0;
+    uint64_t newRuntime = 0;
     int haveCycles = 0;
     int haveRuntime = 0;
     int readError;
@@ -1010,8 +1048,8 @@ static int load_sump_counters(const char *fileName,
  * then synchronize the containing directory.
  */
 static int store_sump_counters(const char *directory,
-                               unsigned long cycles,
-                               unsigned long runtime)
+                               uint64_t cycles,
+                               uint64_t runtime)
 {
     char fileName[128];
     char temporary[256];
@@ -1027,7 +1065,7 @@ static int store_sump_counters(const char *directory,
         return -1;
 
     length = snprintf(record, sizeof(record),
-                      "%s:\t%lu\n%s:\t%lu\n",
+                      "%s:\t%" PRIu64 "\n%s:\t%" PRIu64 "\n",
                       SUMP_CYCLE_FIELD, cycles,
                       SUMP_TIME_FIELD, runtime);
 
@@ -1113,8 +1151,8 @@ void setupSumpData(void)
         sumpStatsWritable = 1;
     }
 
-    printf("Initial Sump Cycle Count: %lu, "
-           "Initial Sump Run Time: %lums\n",
+    printf("Initial Sump Cycle Count: %" PRIu64 ", "
+           "Initial Sump Run Time: %" PRIu64 "ms\n",
            sumpRunCycles, sumpRunTime_ms);
 }
 

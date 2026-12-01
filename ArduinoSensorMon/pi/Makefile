@@ -26,3 +26,4 @@ test:
 	python3 tests/test_join_path.py
 	python3 tests/test_logging.py
 	python3 tests/test_persistent_counters.py
+	python3 tests/test_counter_arithmetic.py

@@ -9,7 +9,7 @@ source = (
 ).read_text()
 
 start = source.index("static uint16_t decode_u16_be(")
-end = source.index("\nint GetEvent(void) {", start)
+end = source.index("\nstatic int accumulate_sump_event(", start)
 
 functions = source[start:end]
 

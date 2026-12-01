@@ -29,6 +29,8 @@ harness = r'''
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdint.h>
+#include <inttypes.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -37,8 +39,8 @@ harness = r'''
 #define SUMP_CYCLE_STAT_FILE "sump_cycle_stat.txt"
 
 char *logFolder = ".";
-unsigned long sumpRunCycles;
-unsigned long sumpRunTime_ms;
+uint64_t sumpRunCycles;
+uint64_t sumpRunTime_ms;
 
 static int passed;
 static int failed;
@@ -127,11 +129,11 @@ static void put_text(const char *data)
     put_file(SUMP_CYCLE_STAT_FILE, data, strlen(data));
 }
 
-static int counters_equal(unsigned long cycles,
-                          unsigned long runtime)
+static int counters_equal(uint64_t cycles,
+                          uint64_t runtime)
 {
-    unsigned long c = 0;
-    unsigned long r = 0;
+    uint64_t c = 0;
+    uint64_t r = 0;
 
     return load_sump_counters(
                SUMP_CYCLE_STAT_FILE, &c, &r) == 0 &&
@@ -140,8 +142,8 @@ static int counters_equal(unsigned long cycles,
 
 static int rejects(const char *data)
 {
-    unsigned long c = 123;
-    unsigned long r = 456;
+    uint64_t c = 123;
+    uint64_t r = 456;
 
     put_text(data);
 
@@ -206,13 +208,13 @@ int main(void)
           counters_equal(0, 0));
 
     snprintf(record, sizeof(record),
-             "sump_cycle: %lu\nsump_run_time: %lu\n",
-             ULONG_MAX, ULONG_MAX);
+             "sump_cycle: %" PRIu64 "\nsump_run_time: %" PRIu64 "\n",
+             UINT64_MAX, UINT64_MAX);
 
     put_text(record);
 
-    check("Maximum unsigned long counters",
-          counters_equal(ULONG_MAX, ULONG_MAX));
+    check("Maximum uint64_t counters",
+          counters_equal(UINT64_MAX, UINT64_MAX));
 
     put_text("sump_run_time: 200\nsump_cycle: 100\n");
 
@@ -267,8 +269,8 @@ int main(void)
           rejects("sump_cycle 100\nsump_run_time: 200\n"));
 
     snprintf(record, sizeof(record),
-             "sump_cycle: %lu0\nsump_run_time: 200\n",
-             ULONG_MAX);
+             "sump_cycle: %" PRIu64 "0\nsump_run_time: 200\n",
+             UINT64_MAX);
 
     check("Numeric overflow rejected",
           rejects(record));
@@ -292,8 +294,8 @@ int main(void)
     put_file(SUMP_CYCLE_STAT_FILE,
              oversized, sizeof(oversized));
 
-    unsigned long c = 123;
-    unsigned long r = 456;
+    uint64_t c = 123;
+    uint64_t r = 456;
 
     check("Oversized file rejected without changing outputs",
           load_sump_counters(
@@ -343,8 +345,48 @@ int main(void)
 
     check("Maximum counters survive save and reload",
           store_sump_counters(
-              ".", ULONG_MAX, ULONG_MAX) == 0 &&
-          counters_equal(ULONG_MAX, ULONG_MAX));
+              ".", UINT64_MAX, UINT64_MAX) == 0 &&
+          counters_equal(UINT64_MAX, UINT64_MAX));
+
+
+    put_text("sump_cycle: 4294967296\n"
+             "sump_run_time: 4294967297\n");
+
+    check("Load counters beyond 32-bit boundary",
+          counters_equal(
+              UINT64_C(4294967296),
+              UINT64_C(4294967297)));
+
+    check("Save counters beyond 32-bit boundary",
+          store_sump_counters(
+              ".",
+              UINT64_C(4294967296),
+              UINT64_C(4294967297)) == 0 &&
+          counters_equal(
+              UINT64_C(4294967296),
+              UINT64_C(4294967297)));
+
+    check("Exact large-value persistent file format",
+          file_equals(
+              "sump_cycle:\t4294967296\n"
+              "sump_run_time:\t4294967297\n"));
+
+    check("Exact maximum 64-bit decimal file format",
+          store_sump_counters(
+              ".", UINT64_MAX, UINT64_MAX) == 0 &&
+          file_equals(
+              "sump_cycle:\t18446744073709551615\n"
+              "sump_run_time:\t18446744073709551615\n"));
+
+    check("UINT64_MAX plus one rejected",
+          rejects(
+              "sump_cycle: 18446744073709551616\n"
+              "sump_run_time: 200\n"));
+
+    check("Runtime overflow rejected independently",
+          rejects(
+              "sump_cycle: 100\n"
+              "sump_run_time: 18446744073709551616\n"));
 
     writeMode = 1;
 
