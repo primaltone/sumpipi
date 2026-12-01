@@ -28,3 +28,4 @@ test:
 	python3 tests/test_persistent_counters.py
 	python3 tests/test_counter_arithmetic.py
 	python3 tests/test_request_queue.py
+	python3 tests/test_initialization.py

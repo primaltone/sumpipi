@@ -124,6 +124,9 @@ int sendmail(const char *to, const char *from, const char *subject, const char *
 	static int warn_once=0;
 	FILE *mailpipe;
 
+	if (!to && !from)
+		return 0;
+
 	if (!to || !from) {
 		if (!warn_once) {
 			printf("Error: must specify email \"to\" and \"from\" addresses\n");
@@ -383,31 +386,33 @@ void temp_humidity_thread(union sigval arg) {
 	add_unique_request(&reqList, GET_TEMP_HUMIDITY);
 }
 
-void create_timer(unsigned i,void (*func)(union sigval arg)) {
-	timer_t timer_id;
-	int status;
-	struct itimerspec ts;
-	struct sigevent se;
-	/*
-	 * Set the sigevent structure to cause the signal to be
-	 * delivered by creating a new thread.
-	 */
-	se.sigev_notify = SIGEV_THREAD;
-	se.sigev_value.sival_ptr = &timer_id;
-	se.sigev_notify_function = func;
-	se.sigev_notify_attributes = NULL;
+void create_timer(unsigned i,
+                  void (*func)(union sigval arg))
+{
+    timer_t timer_id;
+    struct itimerspec ts = {0};
+    struct sigevent se = {0};
 
-	ts.it_value.tv_sec = i;
-	ts.it_value.tv_nsec = 0;
-	ts.it_interval.tv_sec = i;
-	ts.it_interval.tv_nsec = 0;
+    if (i == 0 || func == NULL)
+        err_abort(EXIT_FAILURE, "Invalid timer configuration");
 
-	status = timer_create(CLOCK_REALTIME, &se, &timer_id);
-	if (status == -1) errno_abort("Create timer");
+    se.sigev_notify = SIGEV_THREAD;
+    se.sigev_value.sival_ptr = NULL;
+    se.sigev_notify_function = func;
+    se.sigev_notify_attributes = NULL;
 
-	// TODO maybe we'll need to have an array of itimerspec
-	status = timer_settime(timer_id, 0, &ts, 0);
-	if (status == -1) errno_abort("Set timer");
+    ts.it_value.tv_sec = i;
+    ts.it_interval.tv_sec = i;
+
+    if (timer_create(CLOCK_MONOTONIC, &se, &timer_id) < 0)
+        errno_abort("Create timer");
+
+    if (timer_settime(timer_id, 0, &ts, NULL) < 0) {
+        int saved_errno = errno;
+        timer_delete(timer_id);
+        errno = saved_errno;
+        errno_abort("Set timer");
+    }
 }
 
 void arduinoInterrupt(void) {
@@ -1172,16 +1177,33 @@ void UpdateSumpStats(void)
     }
 }
 
-int setupLogDir(char *logDir) {
-	int rc;
-	struct stat st = {0};
-	if ( (rc=stat(logDir, &st)) >= 0) { 
-		// directory already created
-	}
-	else if ((rc=mkdir(logDir, 0777))  == -1) { 
-		printf("error creating directory %s\n",logDir);
-	}
-	return rc;
+int setupLogDir(char *logDir)
+{
+    struct stat st;
+
+    if (logDir == NULL || *logDir == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (stat(logDir, &st) < 0) {
+        if (errno != ENOENT)
+            return -1;
+
+        if (mkdir(logDir, 0777) < 0 && errno != EEXIST)
+            return -1;
+
+        if (stat(logDir, &st) < 0)
+            return -1;
+    }
+
+    if (!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+    }
+
+    return faccessat(AT_FDCWD, logDir,
+                     W_OK | X_OK, AT_EACCESS);
 }
 void setupAlarmThreshold(char sensorid, unsigned int th_low, unsigned int th_high) {
 	char buf[4];
@@ -1204,127 +1226,233 @@ void setupAlarmThresholds(void) {
 	setupAlarmThreshold(CURRENTPROBE,CURRENT_LOW_TH_ma,CURRENT_HIGH_TH_ma);
 }
 
-void arduinoReset(int fd){
-	char flushBuf[32];
-	memset(flushBuf,0,sizeof(flushBuf));
-	i2cWriteBlock(flushBuf,sizeof(flushBuf), arduinoI2Cfd);
-	sleep(1);
+int arduinoReset(int fd)
+{
+    char flushBuf[32] = {0};
+
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+
+    int written = i2cWriteBlock(
+        flushBuf, sizeof(flushBuf), fd);
+
+    if (written != (int)sizeof(flushBuf)) {
+        fprintf(stderr,
+                "Arduino reset write failed: %d of %zu bytes\n",
+                written, sizeof(flushBuf));
+        return -1;
+    }
+
+    sleep(1);
+    return 0;
 }
 
-void PrintSyntax( char *executableName ) {
-	printf("\n  %s Version %.2f\n",executableName,VERSION);
-	printf("\n  Options:");
-	printf("\n  -t : set email notification \"to\" address");
-	printf("\n  -f : set email notification \"from\" address");
-	printf("\n  -l : local data directory");
-	printf("\n  -v : set verbose mode");
-	printf("\n  -? : program description\n");
+struct app_options {
+    char *log_directory;
+    char *email_to;
+    char *email_from;
+    int verbose;
+};
+
+enum parse_result {
+    PARSE_ERROR = -1,
+    PARSE_OK = 0,
+    PARSE_HELP = 1
+};
+
+void PrintSyntax(const char *executableName)
+{
+    printf("\n%s Version %.2f\n", executableName, VERSION);
+    printf("Usage: %s -l DIRECTORY [options]\n", executableName);
+    printf("\nOptions:\n");
+    printf("  -l DIRECTORY  Local data directory (required)\n");
+    printf("  -t ADDRESS    Email notification recipient\n");
+    printf("  -f ADDRESS    Email notification sender\n");
+    printf("  -v            Enable verbose output (default)\n");
+    printf("  -q            Disable verbose output\n");
+    printf("  -h, --help, -?, /?  Display help\n");
+    printf("\nEmail addresses must be supplied together.\n");
 }
-int main( int argc, char * argv[] ) {
-	const int deviceI2CAddress = 0x04;
-#define RSP_BUF_SIZE 16	
 
-	if ( (argc > 1) &&  (((argv[1][0] == '/') || (argv[1][0] == '-')) && (argv[1][1] == '?'))) {
-		PrintSyntax(argv[0]);
-		exit(-1);
-	}
+static int parse_arguments(int argc, char *argv[],
+                           struct app_options *options)
+{
+    struct app_options parsed = {
+        .verbose = 1
+    };
 
-	/* now check for options */
-	/* add 1 to index to account for program name*/
+    for (int i = 1; i < argc; i++) {
+        const char *argument = argv[i];
+        char **destination = NULL;
 
-	if (argc > 1) { // don't attempt to read if no argument exists
-		int numOptions=1;
-		while (argc > numOptions) {
-			switch (argv[numOptions][1]) {
-				/* check to see if user wants associated file names at the top of */
-				/* each column */
+        if (strcmp(argument, "-h") == 0 ||
+            strcmp(argument, "--help") == 0 ||
+            strcmp(argument, "-?") == 0 ||
+            strcmp(argument, "/?") == 0)
+            return PARSE_HELP;
 
-				case 't':
-					if ( argc >= numOptions) {
-						numOptions++;
-						emailAddressTo = argv[numOptions];
-						printf("Sending email notifications to: %s\n",emailAddressTo);
-						numOptions++;
-					}
-					else {
-						PrintSyntax(argv[0]);
-						exit(-1);
-					}
-					break;
-				case 'f':
-					if ( argc >= numOptions) {
-						numOptions++;
-						emailAddressFrom = argv[numOptions];
-						printf("Sending email notifications from: %s\n",emailAddressFrom);
-						numOptions++;
-					}
-					else {
-						PrintSyntax(argv[0]);
-						exit(-1);
-					}
-					break;
-				case 'l':
-					if ( argc >= numOptions) {
-						numOptions++;
-						logFolder = argv[numOptions];
-						printf("Using %s for log directory\n",logFolder);
-						if (setupLogDir(logFolder) < 0){
-							exit(-1);
-						}
+        if (strcmp(argument, "-v") == 0) {
+            parsed.verbose = 1;
+            continue;
+        }
 
-						numOptions++;
-					}
-					else {
-						PrintSyntax(argv[0]);
-						exit(-1);
-					}
-					break;
-				default:
-					printf("\n%c%c is not a valid option",argv[numOptions][0],argv[numOptions][1]);
-					PrintSyntax(argv[0]);
-					exit(-1);
-					break;
-			}
-		}
-	}
-	else {
-		PrintSyntax(argv[0]);
-		exit(-1);
-	}
+        if (strcmp(argument, "-q") == 0) {
+            parsed.verbose = 0;
+            continue;
+        }
 
-	sendmail(emailAddressTo,emailAddressFrom,"sump monitor info: started","monitoring started");
-	/* set up ring buffer for running avg calc */
-	setupSumpData();
+        if (strcmp(argument, "-l") == 0)
+            destination = &parsed.log_directory;
+        else if (strcmp(argument, "-t") == 0)
+            destination = &parsed.email_to;
+        else if (strcmp(argument, "-f") == 0)
+            destination = &parsed.email_from;
+        else {
+            fprintf(stderr, "Unknown option: %s\n", argument);
+            return PARSE_ERROR;
+        }
 
-	pthread_t arduinoIntThread;
-	initRequestList (&reqList, handle_event);
-	pthread_create(&arduinoIntThread,NULL, handle_requests_loop,(void *)&reqList);
+        if (*destination != NULL) {
+            fprintf(stderr, "Duplicate option: %s\n", argument);
+            return PARSE_ERROR;
+        }
 
-	arduinoI2Cfd = wiringPiI2CSetup (deviceI2CAddress);
+        if (i + 1 >= argc ||
+            argv[i + 1][0] == '\0' ||
+            argv[i + 1][0] == '-') {
+            fprintf(stderr, "Missing value for %s\n", argument);
+            return PARSE_ERROR;
+        }
 
-	if (wiringPiSetup () < 0) {
-		fprintf (stderr, "Unable to setup wiringPi: %s\n", strerror (errno));
-		return -1;
-	}
-	/* setup up pin that indicates data is ready to be read from arduino */
-	pinMode(ARDUINO_I2C_READY,INPUT);
-	/* reset arduino so we start in known state */
-	arduinoReset(arduinoI2Cfd);
+        *destination = argv[++i];
+    }
 
-	// set Pin 4 to generate an interrupt on rising edge and attach arduinoInterrupt() to the interrupt
-	if ( wiringPiISR (ARDUINO_INT_PIO, INT_EDGE_RISING, &arduinoInterrupt) < 0 ) {
-		fprintf (stderr, "Unable to setup ISR: %s\n", strerror (errno));
-		return -1;
-	}
+    if (parsed.log_directory == NULL) {
+        fprintf(stderr, "Log directory (-l) is required\n");
+        return PARSE_ERROR;
+    }
 
-	/* make sure we get any pending events */
-	add_request(&reqList, GET_EVENT);
+    if ((parsed.email_to == NULL) !=
+        (parsed.email_from == NULL)) {
+        fprintf(stderr,
+                "Both email addresses must be supplied together\n");
+        return PARSE_ERROR;
+    }
 
-	add_request(&reqList, INIT);
+    if ((parsed.email_to &&
+         strpbrk(parsed.email_to, "\r\n")) ||
+        (parsed.email_from &&
+         strpbrk(parsed.email_from, "\r\n"))) {
+        fprintf(stderr, "Invalid email address characters\n");
+        return PARSE_ERROR;
+    }
 
-	/* start timers */
-	create_timer(DISTANCE_INTERVAL,distance_thread);
-//	create_timer(CURRENT_INTERVAL,current_thread); // jwd consider taking me out
-	create_timer(TEMP_HUMIDITY_INTERVAL,temp_humidity_thread);
-	(void)pthread_join(arduinoIntThread,NULL);
+    *options = parsed;
+    return PARSE_OK;
+}
+
+int main(int argc, char *argv[])
+{
+    const int deviceI2CAddress = 0x04;
+    struct app_options options;
+    pthread_t arduinoIntThread;
+    int rc;
+
+    rc = parse_arguments(argc, argv, &options);
+
+    if (rc == PARSE_HELP) {
+        PrintSyntax(argv[0]);
+        return EXIT_SUCCESS;
+    }
+
+    if (rc != PARSE_OK) {
+        PrintSyntax(argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    logFolder = options.log_directory;
+    emailAddressTo = options.email_to;
+    emailAddressFrom = options.email_from;
+    verbose = options.verbose;
+
+    printf("Using %s for log directory\n", logFolder);
+
+    if (setupLogDir(logFolder) < 0) {
+        fprintf(stderr, "Invalid log directory %s: %s\n",
+                logFolder, strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    setupSumpData();
+
+    if (wiringPiSetup() < 0) {
+        fprintf(stderr, "Unable to setup wiringPi: %s\n",
+                strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    arduinoI2Cfd = wiringPiI2CSetup(deviceI2CAddress);
+
+    if (arduinoI2Cfd < 0) {
+        fprintf(stderr, "Unable to setup Arduino I2C: %s\n",
+                strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    pinMode(ARDUINO_I2C_READY, INPUT);
+
+    if (arduinoReset(arduinoI2Cfd) < 0) {
+        fprintf(stderr, "Unable to reset Arduino communications\n");
+        close(arduinoI2Cfd);
+        return EXIT_FAILURE;
+    }
+
+    initRequestList(&reqList, handle_event);
+
+    rc = pthread_create(&arduinoIntThread, NULL,
+                        handle_requests_loop, &reqList);
+
+    if (rc != 0) {
+        fprintf(stderr, "Unable to create request worker: %s\n",
+                strerror(rc));
+        return EXIT_FAILURE;
+    }
+
+    if (wiringPiISR(ARDUINO_INT_PIO, INT_EDGE_RISING,
+                    &arduinoInterrupt) < 0) {
+        fprintf(stderr, "Unable to setup ISR: %s\n",
+                strerror(errno));
+        return EXIT_FAILURE;
+    }
+
+    /* Preserve the original initial request ordering. */
+    add_request(&reqList, GET_EVENT);
+    add_request(&reqList, INIT);
+
+    create_timer(DISTANCE_INTERVAL, distance_thread);
+
+    /* Current polling intentionally disabled. */
+    /* create_timer(CURRENT_INTERVAL, current_thread); */
+
+    create_timer(TEMP_HUMIDITY_INTERVAL, temp_humidity_thread);
+
+    if (emailAddressTo != NULL) {
+        sendmail(emailAddressTo, emailAddressFrom,
+                 "sump monitor info: started",
+                 "monitoring started");
+    }
+
+    printf("Sump monitoring initialized\n");
+
+    rc = pthread_join(arduinoIntThread, NULL);
+
+    if (rc != 0)
+        fprintf(stderr, "Request worker join failed: %s\n",
+                strerror(rc));
+    else
+        fprintf(stderr, "Request worker terminated unexpectedly\n");
+
+    return EXIT_FAILURE;
 }
