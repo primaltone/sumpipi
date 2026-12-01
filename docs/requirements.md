@@ -173,3 +173,21 @@ thresholds remain unchanged pending validation.
 Weather integration is a later-phase enhancement.
 It must not delay core monitoring or notifications.
 Forecast estimates are not safety alarms.
+
+## Historical reconstruction and anomaly analysis
+
+- HIST-023: Preserve initial recorded counter baselines
+  separately from reconstructed individual events.
+- HIST-024: Validate historical reset resolutions
+  against source identity and record fingerprints.
+- HIST-025: Preserve malformed original records.
+- HIST-026: Record provenance for any recovered
+  historical measurements.
+- HIST-027: Correlate suspect water readings with
+  unusually long recorded pump cycles.
+- HIST-028: Analyze water observations surrounding
+  completed pump cycles.
+- HIST-029: Compare sensor anomaly frequency during
+  inferred pump operation and inactivity.
+- HIST-030: Distinguish temporal association from
+  demonstrated causation.

@@ -151,3 +151,27 @@ Measured execution time reduction: 21.1 percent.
 Decision: defer recovery of NULL-prefixed and
 concatenated records until raw import provenance
 and error preservation are established.
+
+## Historical reconstruction validation
+
+Date: 2026-12-01
+
+Representative historical replay reproduced known
+counter increments, long cycles and aggregate activity.
+
+The April 2020 restoration was excluded from new
+activity. The subsequent permanent reset was resolved
+using explicit historical evidence.
+
+Persist the resolution as configuration with exact
+source identity and a SHA256 fingerprint.
+
+Do not automatically repair malformed historical
+records during the initial import.
+
+Retain source order for counter reconstruction.
+Use timestamps for presentation and time-based
+analysis with appropriate uncertainty flags.
+
+The initial historical counter baseline is not
+an individual reconstructed pump event.

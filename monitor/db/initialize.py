@@ -5,7 +5,15 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+from monitor.db.migrate import (
+    LATEST_VERSION,
+    MIGRATIONS,
+    apply_migration,
+    database_version
+)
+
+
+SCHEMA_VERSION = LATEST_VERSION
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -40,9 +48,7 @@ def connect_database(path, *, readonly=True):
         if readonly:
             connection.execute("PRAGMA query_only=ON")
 
-        version = connection.execute(
-            "SELECT MAX(version) FROM schema_version"
-        ).fetchone()[0]
+        version = database_version(connection)
 
         if version != SCHEMA_VERSION:
             raise RuntimeError(
@@ -100,9 +106,20 @@ def initialize_database(path):
 
         connection.executescript(schema)
 
-        version = connection.execute(
-            "SELECT MAX(version) FROM schema_version"
-        ).fetchone()[0]
+        # Build the latest schema using the same
+        # migrations used for existing databases.
+        for target in range(
+            database_version(connection) + 1,
+            SCHEMA_VERSION + 1
+        ):
+            apply_migration(
+                connection,
+                target,
+                MIGRATIONS[target]
+            )
+
+
+        version = database_version(connection)
 
         if version != SCHEMA_VERSION:
             raise RuntimeError(

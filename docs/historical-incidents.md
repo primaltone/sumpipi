@@ -141,3 +141,32 @@ and direct navigation to relevant historical graphs.
 
 Preserve the original diagnostic outputs separately
 from these summarized engineering findings.
+
+## November 27, 2026: Long cycle and sensor anomaly
+
+A completed cycle reported at 11:45:14 increased
+the cycle counter from 180131 to 180132.
+
+Runtime increased by 132260 milliseconds.
+
+The five immediately preceding water observations
+were 33.14, 33.99, 33.99, 33.99 and 33.59 inches.
+
+At the completed-cycle observation, the water
+height returned to 7.62 inches.
+
+Subsequent observations showed plausible refill
+behavior, reaching 10.03 inches at 11:45:39.
+
+Source:
+
+    2026-11-27/sump_distance.txt
+    Lines 8458 through 8468
+
+This is a temporal association between an unusually
+long recorded cycle and suspect water measurements.
+
+It does not establish causation, actual flooding,
+or the precise pump operating interval.
+
+Future analytics should investigate similar events.

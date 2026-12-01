@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "resolutions": [
+    {
+      "id": "RESET-2020-04-13-001",
+      "action": "confirm_permanent_reset",
+      "source_path": "2020-04-13/sump_distance.txt",
+      "source_line": 252,
+      "source_offset": 21380,
+      "record_sha256": "fced45f080dbb174b23e3f747c502d8edc213926fe3cce8db92115d80a581553",
+      "timestamp_raw": "2020-04-13 17:25:16",
+      "previous_cycles": 67307,
+      "previous_runtime_ms": 470042450,
+      "current_cycles": 0,
+      "current_runtime_ms": 0,
+      "reason": "Permanent reset supported by subsequent historical counter progression and representative historical replay."
+    }
+  ]
+}

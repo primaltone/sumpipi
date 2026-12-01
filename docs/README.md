@@ -44,3 +44,7 @@ Legacy sumpipi identifiers remain until a controlled migration.
 - [Historical incident register](historical-incidents.md)
 
 - [Historical record parser](historical-parser.md)
+
+## Counter reconstruction
+
+- [Historical counter reconstruction](counter-reconstruction.md)
