@@ -1,0 +1,24 @@
+"""SumpPi API configuration."""
+
+from pathlib import Path
+
+from monitor.app.live_data import DEFAULT_LIVE_DIR
+from monitor.db.initialize import DEVELOPMENT_DATABASE
+
+
+class Config:
+    API_VERSION = "v1"
+    HISTORICAL_DATABASE = DEVELOPMENT_DATABASE
+    WEATHER_DATABASE = None
+    LIVE_DIRECTORY = DEFAULT_LIVE_DIR
+
+    LOCAL_TIMEZONE = "America/New_York"
+
+    DEFAULT_MAX_POINTS = 1000
+    MAX_POINTS = 5000
+    QUERY_TIMEOUT_SECONDS = 5.0
+
+    MAX_CONTENT_LENGTH = 16384
+
+    TESTING = False
+    DEBUG = False
