@@ -29,3 +29,6 @@ test:
 	python3 tests/test_counter_arithmetic.py
 	python3 tests/test_request_queue.py
 	python3 tests/test_initialization.py
+	python3 tests/test_outbound_i2c.py
+	python3 tests/test_sensor_configuration.py
+	python3 tests/test_record_formatting.py

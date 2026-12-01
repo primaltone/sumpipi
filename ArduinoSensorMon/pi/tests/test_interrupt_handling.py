@@ -76,8 +76,10 @@ int ReadSensorData(int sensorID)
     return 5;
 }
 
-void initSensors(void)
+int initSensors(void)
 {
+
+    return 0;
 }
 
 /* Count retry delays without actually sleeping. */

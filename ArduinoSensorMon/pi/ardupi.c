@@ -3,13 +3,13 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <errno.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/signal.h>
+#include <signal.h>
+#include <time.h>
 #include "wiringPi.h"
 #include "wiringPiI2C.h"
 #include "requests.h"
@@ -101,14 +101,14 @@ int arduinoI2Cfd;
 int GetEvent(void);
 void UpdateSumpStats(void);
 int SendCmd(const char command, const char subcommand, const char type,
-		const char *dataBuf, const char dataSize);
-void setupAlarmThresholds(void);
+		const char *dataBuf, const int dataSize);
+int setupAlarmThresholds(void);
 int getResponse(char *buf, int bufSize);
 uint64_t sumpRunTime_ms=0;
 uint64_t sumpRunCycles=0;
 struct request_list reqList;
 // jwd move timer stuff to different file
-char sequenceID=0;
+uint8_t sequenceID=0;
 int verbose=1; // jwd change me
 /*
    for saving samples, combine sump distance with pump data. i.e.:
@@ -422,36 +422,44 @@ void arduinoInterrupt(void) {
 	add_request(&reqList, GET_EVENT);
 }
 
-int i2cWriteBlock(char * buf, int bytesToWrite, const int fd) {
-	int rc=0;
-	int bytesWritten=0;
-	while((bytesToWrite--) && ((rc=wiringPiI2CWrite (fd,*buf++)) >= 0)) {
-		bytesWritten++;
-	}
-#ifdef PRINT_I2C
-	{
-		int i;
-		char *bufStart=buf-bytesWritten;
-		for (i=0; i< bytesWritten;i++) {
-			printI2C("%02x@",*bufStart++);
-		}
-		printI2C("\n");
-	}
-#endif	
-	if(rc<0) {
-		printf("writeblock failed rc=%d\n",rc);
-	}
-	if(rc>=0) rc = bytesWritten;
-	return rc;
+int i2cWriteBlock(char *buf, int bytesToWrite, const int fd)
+{
+    int i;
+    int rc;
+
+    if (fd < 0 || bytesToWrite < 0 ||
+        (bytesToWrite > 0 && buf == NULL)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    for (i = 0; i < bytesToWrite; i++) {
+        rc = wiringPiI2CWrite(fd, (uint8_t)buf[i]);
+
+        if (rc < 0) {
+            fprintf(stderr,
+                    "I2C write failed at byte %d of %d\n",
+                    i, bytesToWrite);
+            return rc;
+        }
+
+        printI2C("%02x@", (unsigned int)(uint8_t)buf[i]);
+    }
+
+    printI2C("\n");
+
+    return bytesToWrite;
 }
 
-char xor_cs (char *buf, int size) {
-	int i;
-	char cs=0;
-	for (i=0; i<(size);i++) {
-		cs^=buf[i];
-	}
-	return cs;
+char xor_cs(char *buf, int size)
+{
+    uint8_t cs = 0;
+    int i;
+
+    for (i = 0; i < size; i++)
+        cs ^= (uint8_t)buf[i];
+
+    return (char)cs;
 }
 
 int getArduinoI2Cdata(char *buf, int size, const int fd) {
@@ -534,13 +542,60 @@ static int accumulate_sump_event(uint64_t *cycles,
     return 0;
 }
 
+static int format_sump_record(char *buf,
+                              size_t capacity,
+                              double waterHeight,
+                              uint64_t runtime_ms,
+                              uint64_t cycles)
+{
+    uint64_t seconds;
+    unsigned int hundredths;
+    int length;
+
+    if (buf == NULL || capacity == 0)
+        return -1;
+
+    /*
+     * Round milliseconds to hundredths without
+     * overflowing the original 64-bit counter.
+     */
+    seconds = runtime_ms / UINT64_C(1000);
+
+    hundredths = (unsigned int)
+        ((runtime_ms % UINT64_C(1000) + 5) / 10);
+
+    if (hundredths == 100) {
+        seconds++;
+        hundredths = 0;
+    }
+
+    length = snprintf(
+        buf, capacity,
+        "water height: %.2f\" sump run time: "
+        "%" PRIu64 ".%02us sump cycles: %" PRIu64 "\n",
+        waterHeight, seconds, hundredths, cycles);
+
+    if (length < 0 || (size_t)length >= capacity) {
+        buf[0] = '\0';
+        return -1;
+    }
+
+    return length;
+}
+
 int GetEvent(void) {
 	int rc;
-	char getEvent[]={START_BYTE,sequenceID++,1,EVENT,0};
+	char getEvent[]={(char)START_BYTE,(char)sequenceID++,1,EVENT,0};
 	char rspBuf[32]; // jwd fixme
 
 	getEvent[sizeof(getEvent)-1]= xor_cs(getEvent,sizeof(getEvent)-1);
 	rc = i2cWriteBlock(getEvent, sizeof(getEvent), arduinoI2Cfd);
+
+    if (rc != (int)sizeof(getEvent)) {
+        fprintf(stderr, "Event request transmission failed\n");
+        return -1;
+    }
+
 	if (rc >=0) {
 		rc = getResponse(rspBuf, sizeof(rspBuf));
 
@@ -562,8 +617,8 @@ int GetEvent(void) {
 
 				// sensor measures distance to water. convert to height from bottom of well
 				waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
-				strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %" PRIu64 "\n",
-						waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
+				strSize = format_sump_record(buf, sizeof(buf),
+                        waterHeight, sumpRunTime_ms, sumpRunCycles);
 				if (strSize < 0 || (size_t)strSize >= sizeof(buf)) {
 				    fprintf(stderr, "Sensor record formatting failed\n");
 				    return -1;
@@ -667,8 +722,8 @@ int ReadSensorData(int sensorID) {
 					float waterHeight;
 					// sensor measures distance to water. convert to height from bottom of well
 					waterHeight = SENSOR_TO_BOTTOM_OF_WELL_INCHES - (float)distance/100.0; 
-					strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %" PRIu64 "\n",
-							waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
+					strSize = format_sump_record(buf, sizeof(buf),
+                        waterHeight, sumpRunTime_ms, sumpRunCycles);
 					if (strSize < 0 || (size_t)strSize >= sizeof(buf)) {
 					    fprintf(stderr, "Sensor record formatting failed\n");
 					    return -1;
@@ -792,61 +847,108 @@ int getResponse(char *buf, int bufSize) {
     return dataSize;
 }
 
-int SendCmd(const char command, const char subcommand, const char type,
-		const char *dataBuf, const char dataSize) {
-	// <start byte> <size> <sensor> <sensor read> <sensor id>
-	// <start byte> <size> <command> <subcommand > <type> <data> <size>
-	int rc;
-	int sendBufSize;
-	char cs;
-	char *sendBuf;
-#define CS_SIZE		1
-#define SEQUENCE_BYTE_SIZE	1
-#define START_BYTE_SIZE	1
-#define DATA_SIZE_BYTE	1
-	sendBufSize = START_BYTE_SIZE + SEQUENCE_BYTE_SIZE + DATA_SIZE_BYTE + sizeof(command)+sizeof(subcommand)
-		+sizeof(type)+dataSize+CS_SIZE;
-	sendBuf = (char *)malloc(sendBufSize);
-	if (sendBuf) {
-		sendBuf[0]=START_BYTE;
-		sendBuf[1]=sequenceID++;
-		sendBuf[2]=sizeof(command)+sizeof(subcommand)+sizeof(type)+dataSize;
-		sendBuf[3]=command;
-		sendBuf[4]=subcommand;
-		sendBuf[5]=type;
-		if (dataBuf) memcpy(&sendBuf[6],dataBuf,dataSize); // jwd rc?
-		cs = xor_cs(sendBuf,sendBufSize - 1);
-		sendBuf[sendBufSize-1] = cs;
-		rc = i2cWriteBlock(sendBuf,sendBufSize, arduinoI2Cfd);
-		if (rc <0) {
-			printf("SendCmd write failed\n");
-		}
-		free(sendBuf);
-	}
-	else {
-		printf("failed to allocate memory\n");	
-		rc = -1;
-	}
-	return rc;
+int SendCmd(const char command,
+            const char subcommand,
+            const char type,
+            const char *dataBuf,
+            const int dataSize)
+{
+    /*
+     * Packet:
+     * start, sequence, payload length,
+     * command, subcommand, type, data, checksum.
+     *
+     * Payload length is one byte and includes
+     * command, subcommand and type.
+     */
+    char sendBuf[UINT8_MAX + 4];
+    int sendBufSize;
+    int rc;
+
+    if (dataSize < 0 ||
+        dataSize > UINT8_MAX - 3 ||
+        (dataSize > 0 && dataBuf == NULL)) {
+        fprintf(stderr, "Invalid command payload\n");
+        return -1;
+    }
+
+    sendBufSize = 7 + dataSize;
+
+    sendBuf[0] = (char)START_BYTE;
+    sendBuf[1] = (char)sequenceID++;
+    sendBuf[2] = (char)(3 + dataSize);
+    sendBuf[3] = command;
+    sendBuf[4] = subcommand;
+    sendBuf[5] = type;
+
+    if (dataSize > 0)
+        memcpy(&sendBuf[6], dataBuf, (size_t)dataSize);
+
+    sendBuf[sendBufSize - 1] =
+        xor_cs(sendBuf, sendBufSize - 1);
+
+    rc = i2cWriteBlock(sendBuf, sendBufSize, arduinoI2Cfd);
+
+    if (rc != sendBufSize) {
+        fprintf(stderr,
+                "Command transmission failed: %d of %d bytes\n",
+                rc, sendBufSize);
+        return -1;
+    }
+
+    return rc;
 }
 
-int EnableSensor(int sensorID, int timerDuration_ms) {
-	char timerBufTime[2];	
+int EnableSensor(int sensorID, int timerDuration_ms)
+{
+    char timerBufTime[2];
 
-	timerBufTime[0] = (timerDuration_ms >> 8) & 0xFF; 
-	timerBufTime[1] = timerDuration_ms & 0xFF; 
+    if (sensorID < 0 || sensorID > UINT8_MAX ||
+        timerDuration_ms < 0 ||
+        timerDuration_ms > UINT16_MAX) {
+        fprintf(stderr, "Invalid sensor timer configuration\n");
+        return -1;
+    }
 
-	return SendCmd(SENSOR,ENABLE_TIMER,sensorID,timerBufTime,sizeof(timerBufTime)); 
+    timerBufTime[0] =
+        (char)((uint16_t)timerDuration_ms >> 8);
+    timerBufTime[1] =
+        (char)((uint16_t)timerDuration_ms & 0xFF);
+
+    return SendCmd(SENSOR, ENABLE_TIMER, (char)sensorID,
+                   timerBufTime, sizeof(timerBufTime));
 }
 int StopSensor(int sensorID) {
 	return 	SendCmd(SENSOR,DISABLE_TIMER,sensorID,0,0); 	
 }
 
-void initSensors(void)
+int initSensors(void)
 {
-	setupAlarmThresholds();
-	EnableSensor(DISTSENSOR1,710);	usleep(250000);
-	EnableSensor(CURRENTPROBE,200); usleep(250000);
+    if (setupAlarmThresholds() < 0) {
+        fprintf(stderr,
+                "Current probe threshold transmission failed\n");
+        return -1;
+    }
+
+    if (EnableSensor(DISTSENSOR1, 710) < 0) {
+        fprintf(stderr,
+                "Distance sensor timer transmission failed\n");
+        return -1;
+    }
+
+    usleep(250000);
+
+    if (EnableSensor(CURRENTPROBE, 200) < 0) {
+        fprintf(stderr,
+                "Current probe timer transmission failed\n");
+        return -1;
+    }
+
+    usleep(250000);
+
+    printf("Sensor configuration commands transmitted\n");
+
+    return 0;
 }
 
 /*
@@ -887,7 +989,11 @@ void handle_event(struct request* a_request)
 	else {
 		switch (a_request->number){
 			case INIT:
-				initSensors();
+				if (initSensors() < 0) {
+                    fprintf(stderr,
+                            "Sensor initialization failed\n");
+                    exit(EXIT_FAILURE);
+                }
 				break;
 			case GET_EVENT:
 				processPendingEvents();
@@ -1208,25 +1314,43 @@ int setupLogDir(char *logDir)
     return faccessat(AT_FDCWD, logDir,
                      W_OK | X_OK, AT_EACCESS);
 }
-void setupAlarmThreshold(char sensorid, unsigned int th_low, unsigned int th_high) {
-	char buf[4];
+int setupAlarmThreshold(char sensorid,
+                        unsigned int th_low,
+                        unsigned int th_high)
+{
+    char buf[4];
 
-	buf[0]=(th_low>>8)&0xFF;
-	buf[1]=th_low&0xFF;
-	buf[2]=((th_high)>>8)&0xFF;
-	buf[3]=th_high&0xFF; 
+    if (th_low > UINT16_MAX ||
+        th_high > UINT16_MAX ||
+        th_low > th_high) {
+        fprintf(stderr, "Invalid sensor alarm thresholds\n");
+        return -1;
+    }
 
-	SendCmd(SENSOR, SET_ALARM_THRESHOLD,sensorid,buf,sizeof(buf));
+    buf[0] = (char)(th_low >> 8);
+    buf[1] = (char)(th_low & 0xFF);
+    buf[2] = (char)(th_high >> 8);
+    buf[3] = (char)(th_high & 0xFF);
+
+    return SendCmd(SENSOR, SET_ALARM_THRESHOLD,
+                   sensorid, buf, sizeof(buf));
 }
 
-void setupAlarmThresholds(void) {
+int setupAlarmThresholds(void)
+{
 #define CURRENT_LOW_TH_ma  100
-#define CURRENT_HIGH_TH_ma 1000	
+#define CURRENT_HIGH_TH_ma 1000
 #define DIST_LOW_TH_inches 0
-#define DIST_HIGH_TH_inches 24.58	
+#define DIST_HIGH_TH_inches 24.58
 
-	// jwd put me back; right now it's constant alarmage	setupAlarmThreshold(DISTSENSOR1,DIST_LOW_TH_inches*100.,DIST_HIGH_TH_inches*100.);
-	setupAlarmThreshold(CURRENTPROBE,CURRENT_LOW_TH_ma,CURRENT_HIGH_TH_ma);
+    /*
+     * Distance alarm configuration remains disabled.
+     * Preserve the existing Arduino configuration.
+     */
+
+    return setupAlarmThreshold(CURRENTPROBE,
+                               CURRENT_LOW_TH_ma,
+                               CURRENT_HIGH_TH_ma);
 }
 
 int arduinoReset(int fd)
