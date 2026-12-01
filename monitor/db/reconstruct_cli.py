@@ -12,6 +12,8 @@ from pathlib import Path
 from time import monotonic
 
 from monitor.db.initialize import connect_database
+from monitor.db.import_cli import import_lock, ImportLockError
+from monitor.db import reconstruct_preflight
 from monitor.db.activity_writer import reconstruct_database
 from monitor.db.resolutions import (
     DEFAULT_CONFIG,
@@ -191,6 +193,7 @@ def main():
     signal.signal(signal.SIGINT, cancel)
 
     try:
+        database = args.database.resolve(strict=True)
         resolutions = load_resolutions(args.resolutions)
 
         print("Database:", args.database.resolve())
@@ -198,22 +201,29 @@ def main():
         print("Configured resolutions:", len(resolutions))
         print("Reconstruction starting.", flush=True)
 
-        with closing(
-            connect_database(
-                args.database,
-                readonly=False,
-            )
-        ) as db:
+        with import_lock(database):
 
-            result = reconstruct_database(
-                db,
-                resolutions=resolutions,
-                log_root=args.log_root,
-                progress=ProgressReporter(
-                    args.notify_hours
-                ),
-                progress_seconds=args.progress_seconds,
-            )
+            print("Exclusive database lock acquired.", flush=True)
+
+            if database == reconstruct_preflight.DATABASE.resolve():
+                reconstruct_preflight.main()
+
+            with closing(
+                connect_database(
+                    database,
+                    readonly=False,
+                )
+            ) as db:
+
+                result = reconstruct_database(
+                    db,
+                    resolutions=resolutions,
+                    log_root=args.log_root,
+                    progress=ProgressReporter(
+                        args.notify_hours
+                    ),
+                    progress_seconds=args.progress_seconds,
+                )
 
         print("Committed reconstruction result:")
         print(json.dumps(asdict(result), indent=2))
@@ -234,6 +244,13 @@ def main():
         print("Reconstruction complete.", flush=True)
 
         return 0
+
+    except ImportLockError:
+        print(
+            "Reconstruction refused: database writer lock is held.",
+            flush=True,
+        )
+        return 75
 
     except KeyboardInterrupt as exc:
         print(f"Reconstruction interrupted: {exc}", flush=True)

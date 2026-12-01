@@ -100,6 +100,32 @@ def source_gap(previous, current, source_positions):
     )
 
 
+def iter_water_observations(db, source_rows):
+    """Stream complete water sources in original source order."""
+
+    for source in source_rows:
+
+        if source["import_status"] != "complete":
+            continue
+
+        cursor = db.execute("""
+            SELECT
+                w.*,
+                s.relative_path,
+                s.imported_lines
+            FROM water_samples AS w
+            JOIN source_files AS s
+                ON s.id = w.source_file_id
+            WHERE w.source_file_id = ?
+            ORDER BY w.source_offset
+        """, (source["id"],))
+
+        try:
+            yield from cursor
+        finally:
+            cursor.close()
+
+
 def reconstruct_database(
     db,
     *,
@@ -229,21 +255,7 @@ def reconstruct_database(
 
         run_id = cursor.lastrowid
 
-        rows = db.execute("""
-            SELECT
-                w.*,
-                s.relative_path,
-                s.imported_lines
-            FROM source_files AS s
-            JOIN water_samples AS w
-                ON w.source_file_id = s.id
-            WHERE s.sensor_type = 'water'
-              AND s.import_status = 'complete'
-            ORDER BY
-                s.log_date,
-                s.relative_path,
-                w.source_offset
-        """)
+        rows = iter_water_observations(db, source_rows)
 
         for row in rows:
 
