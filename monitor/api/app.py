@@ -21,6 +21,9 @@ def create_app(config=None):
     from monitor.api.routes.live import blueprint as live_blueprint
     app.register_blueprint(live_blueprint)
 
+    from monitor.api.routes.water import blueprint as water_blueprint
+    app.register_blueprint(water_blueprint)
+
     @app.after_request
     def response_headers(response):
         response.headers["Cache-Control"] = "no-store"

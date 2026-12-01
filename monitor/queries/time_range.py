@@ -30,7 +30,7 @@ TIMESTAMP_PATTERN = re.compile(
 )
 
 
-def parse_timestamp(value):
+def _parse_timestamp(value):
     if (
         not isinstance(value, str)
         or TIMESTAMP_PATTERN.fullmatch(value) is None
@@ -129,3 +129,28 @@ def select_resolution(
         )
 
     return resolution, seconds
+
+
+def parse_timestamp(value):
+    """Parse an offset-aware timestamp with strict offsets."""
+
+    if isinstance(value, str) and len(value) >= 6:
+        offset = value[-6:]
+
+        if (
+            offset[0] in "+-"
+            and offset[3] == ":"
+            and offset[1:3].isascii()
+            and offset[4:6].isascii()
+            and offset[1:3].isdigit()
+            and offset[4:6].isdigit()
+        ):
+            hours = int(offset[1:3])
+            minutes = int(offset[4:6])
+
+            if hours > 23 or minutes > 59:
+                raise QueryValidationError(
+                    "Invalid UTC offset."
+                )
+
+    return _parse_timestamp(value)
