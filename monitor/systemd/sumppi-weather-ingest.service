@@ -1,0 +1,18 @@
+[Unit]
+Description=SumpPi forecast database ingestion
+After=sumppi-weather-forecast.service
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-weather-db-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.weather.import_forecast
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=120
+UMask=0027
+StandardOutput=journal
+StandardError=journal

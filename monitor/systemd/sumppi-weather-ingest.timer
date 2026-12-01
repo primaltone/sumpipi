@@ -1,0 +1,11 @@
+[Unit]
+Description=SumpPi hourly forecast database ingestion
+
+[Timer]
+OnCalendar=*-*-* *:05:00
+Persistent=true
+AccuracySec=30s
+Unit=sumppi-weather-ingest.service
+
+[Install]
+WantedBy=timers.target
