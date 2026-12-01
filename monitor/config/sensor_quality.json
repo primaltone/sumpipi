@@ -1,0 +1,10 @@
+{
+    "schema_version": 1,
+    "suspect_water_height_in": 32.0,
+    "fault_samples": 6,
+    "fault_seconds": 5.0,
+    "recovery_samples": 11,
+    "recovery_seconds": 10.0,
+    "max_sample_gap_seconds": 3.0,
+    "repeat_seconds": 300.0
+}

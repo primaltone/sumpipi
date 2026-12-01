@@ -1,0 +1,15 @@
+{
+    "schema_version": 1,
+    "pit_depth_in": 21.0,
+    "high_water_in": 14.0,
+    "critical_water_in": 18.0,
+    "high_water_samples": 6,
+    "high_water_seconds": 5.0,
+    "critical_water_samples": 3,
+    "critical_water_seconds": 2.0,
+    "recovery_hysteresis_in": 0.5,
+    "recovery_samples": 11,
+    "recovery_seconds": 10.0,
+    "max_sample_gap_seconds": 3.0,
+    "repeat_seconds": 300.0
+}
