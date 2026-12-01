@@ -377,12 +377,15 @@ void errno_abort(char* message) {
 }
 
 void current_thread(union sigval arg) {
+	(void)arg;
 	add_unique_request(&reqList, GET_CURRENT);
 }
 void distance_thread(union sigval arg) {
+	(void)arg;
 	add_unique_request(&reqList, GET_DISTANCE);
 }
 void temp_humidity_thread(union sigval arg) {
+	(void)arg;
 	add_unique_request(&reqList, GET_TEMP_HUMIDITY);
 }
 
