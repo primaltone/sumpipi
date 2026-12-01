@@ -1,0 +1,11 @@
+[Unit]
+Description=SumpPi hourly NWS forecast acquisition
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=30s
+Unit=sumppi-weather-forecast.service
+
+[Install]
+WantedBy=timers.target

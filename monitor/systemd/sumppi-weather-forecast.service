@@ -1,0 +1,22 @@
+[Unit]
+Description=SumpPi NWS forecast acquisition
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumpipi-dev
+ExecStart=/usr/bin/python3 -u -m monitor.weather.forecast
+
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=120
+UMask=0027
+
+StandardOutput=journal
+StandardError=journal
