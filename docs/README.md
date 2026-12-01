@@ -35,3 +35,10 @@ inferred original design intent and planned functionality.
 The official project name is SumpPi.
 The preferred technical identifier is sumppi.
 Legacy sumpipi identifiers remain until a controlled migration.
+
+## Database and historical analysis
+
+- [Database architecture](database.md)
+- [Command-line access](command-line.md)
+- [SQL reference](sql-reference.md)
+- [Historical incident register](historical-incidents.md)

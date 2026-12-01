@@ -112,3 +112,64 @@ Use SumpPi for user-facing branding.
 - Minimize production interruptions.
 - Benchmark lengthy operations before execution.
 - Consider overnight execution for lengthy imports.
+
+## Database and historical reconstruction additions
+
+| ID | Requirement |
+|---|---|
+| HIST-013 | Detect restoration of previous counters |
+| HIST-014 | Detect out-of-order timestamps |
+| HIST-015 | Preserve original file record order |
+| HIST-016 | Distinguish temporary and permanent resets |
+| HIST-017 | Identify aggregate multi-cycle increments |
+| HIST-018 | Track reconstruction uncertainty |
+| HIST-019 | Support incident annotations and manual review |
+| HIST-020 | Flag suspected dry-running periods |
+| HIST-021 | Document June 2019 float obstruction |
+| HIST-022 | Preserve contemporaneous incident evidence |
+
+## Command-line access
+
+| ID | Requirement |
+|---|---|
+| CLI-001 | Native SQLite command-line access |
+| CLI-002 | Dedicated SumpPi query utility |
+| CLI-003 | Read-only access by default |
+| CLI-004 | Human-readable table output |
+| CLI-005 | Legacy ASCII-compatible output |
+| CLI-006 | CSV and JSON output |
+| CLI-007 | Standard shell pipeline compatibility |
+| CLI-008 | Date, threshold and duration filters |
+| CLI-009 | Command-line and SQL documentation |
+| CLI-010 | Preserve original ASCII log generation |
+
+## Additional alarm evaluation
+
+| ID | Requirement |
+|---|---|
+| ALARM-002 | Evaluate configurable early warning |
+| ALARM-003 | Replay confirmed historical incidents |
+| ALARM-004 | Evaluate high water without adequate drawdown |
+| ALARM-005 | Evaluate historical false-alarm rates |
+| ALARM-006 | Evaluate prolonged-high-water escalation |
+| ALARM-007 | Notify on abnormal completed cycle duration |
+
+These are proposed enhancements. Existing alarm
+thresholds remain unchanged pending validation.
+
+## Historical precipitation integration
+
+| ID | Requirement |
+|---|---|
+| WX-001 | Import historical precipitation |
+| WX-002 | Preserve weather source and station metadata |
+| WX-003 | Overlay precipitation and pump activity |
+| WX-004 | Calculate accumulated precipitation |
+| WX-005 | Analyze groundwater response delay |
+| WX-006 | Compare seasonal rainfall response |
+| WX-007 | Correlate weather with historical incidents |
+| WX-008 | Evaluate optional forecast-based pump demand |
+
+Weather integration is a later-phase enhancement.
+It must not delay core monitoring or notifications.
+Forecast estimates are not safety alarms.

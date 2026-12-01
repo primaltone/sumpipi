@@ -87,3 +87,44 @@ Technical identifier: sumppi.
 
 Rename legacy hostnames, repository paths and service
 identifiers through a controlled migration.
+
+## Database foundation
+
+Decision: use SQLite and Python's standard-library
+sqlite3 interface.
+
+Rationale: low resource requirements, no separate
+database server, native command-line access and
+suitability for the Raspberry Pi 3.
+
+Decision: preserve raw historical records separately
+from derived pump activity and statistical summaries.
+
+Rationale: historical counter resets, restorations,
+monitoring gaps and measurement anomalies require
+reproducible and revisable interpretation.
+
+Decision: use source file and byte offset as record
+identity rather than unique timestamps.
+
+Rationale: historical logs contain duplicate and
+out-of-order timestamps.
+
+Decision: store scaled integer measurements and
+preserve counters exceeding signed 64-bit range
+as validated decimal text.
+
+Decision: use WAL, STRICT tables, foreign keys
+and read-only query connections by default.
+
+Decision: benchmark import performance and storage
+before full historical ingestion.
+
+Decision: retain ASCII acquisition logs indefinitely.
+
+Decision: defer weather integration until the core
+database, monitoring and dashboard are established.
+
+Decision: retain existing alarm thresholds until
+historical replay and false-alarm evaluation justify
+changes.
