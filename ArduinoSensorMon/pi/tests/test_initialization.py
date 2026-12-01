@@ -430,7 +430,8 @@ harness += r'''
 #define GET_EVENT 2
 #define INIT 6
 #define DISTANCE_INTERVAL 1
-#define TEMP_HUMIDITY_INTERVAL 5
+#define TEMP_HUMIDITY_INTERVAL 60
+#define TEMP_HUMIDITY_SCHEDULER_INTERVAL 1
 
 static char *logFolder;
 static char *emailAddressTo;
@@ -558,7 +559,7 @@ static void mock_create_timer(
         exit(EXIT_FAILURE);
 
     if (startup_timer_count == 1 &&
-        (interval != 5 || handler != temp_humidity_thread))
+        (interval != 1 || handler != temp_humidity_thread))
         exit(EXIT_FAILURE);
 
     startup_timer_count++;
@@ -685,7 +686,7 @@ static void test_startup(void)
           queued_requests[0] == GET_EVENT &&
           queued_requests[1] == INIT);
 
-    check("Only distance and temperature timers started",
+    check("Only distance and environment scheduler timers started",
           startup_timer_count == 2);
 
     check("Optional email does not invoke sendmail",

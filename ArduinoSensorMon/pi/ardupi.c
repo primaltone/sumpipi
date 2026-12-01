@@ -42,7 +42,10 @@
 
 #define DISTANCE_INTERVAL	1
 #define CURRENT_INTERVAL	1
-#define TEMP_HUMIDITY_INTERVAL	5
+#define TEMP_HUMIDITY_INTERVAL 60
+#define TEMP_HUMIDITY_RETRY_INTERVAL 5
+#define TEMP_HUMIDITY_MAX_RETRIES 5
+#define TEMP_HUMIDITY_SCHEDULER_INTERVAL 1
 
 #define START_BYTE      0xBD
 #define LOOP_BACK_BYTE  0xDB
@@ -979,6 +982,95 @@ static void processPendingEvents(void)
     }
 }
 
+/*
+ * Temperature/humidity scheduling state.
+ *
+ * Accessed only by the single request worker.
+ * Timer callbacks enqueue requests but never
+ * access this state or communicate with Arduino.
+ */
+static struct timespec environmentDeadline;
+static unsigned int environmentRetries;
+static int environmentScheduleInitialized;
+
+static int environment_due(
+    const struct timespec *now,
+    const struct timespec *deadline)
+{
+    return now->tv_sec > deadline->tv_sec ||
+           (now->tv_sec == deadline->tv_sec &&
+            now->tv_nsec >= deadline->tv_nsec);
+}
+
+static void schedule_environment(
+    const struct timespec *now,
+    unsigned int delay)
+{
+    environmentDeadline = *now;
+    environmentDeadline.tv_sec += delay;
+}
+
+static void processEnvironmentRequest(void)
+{
+    struct timespec now;
+    int rc;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+        perror("Temperature/humidity scheduling clock");
+        return;
+    }
+
+    if (!environmentScheduleInitialized) {
+        environmentScheduleInitialized = 1;
+        environmentRetries = 0;
+        schedule_environment(
+            &now, TEMP_HUMIDITY_INTERVAL);
+        return;
+    }
+
+    if (!environment_due(&now, &environmentDeadline))
+        return;
+
+    rc = ReadSensorData(TEMP_HUMIDITY);
+
+    /*
+     * Measure the delay from transaction completion,
+     * not from the original request or timer tick.
+     */
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        errno_abort("Temperature/humidity scheduling clock");
+
+    if (rc >= 0) {
+        environmentRetries = 0;
+        schedule_environment(
+            &now, TEMP_HUMIDITY_INTERVAL);
+    }
+    else if (environmentRetries <
+             TEMP_HUMIDITY_MAX_RETRIES) {
+        environmentRetries++;
+
+        fprintf(stderr,
+                "Temperature/humidity read failed; "
+                "retry %u of %u scheduled in %u seconds\n",
+                environmentRetries,
+                (unsigned int)TEMP_HUMIDITY_MAX_RETRIES,
+                (unsigned int)TEMP_HUMIDITY_RETRY_INTERVAL);
+
+        schedule_environment(
+            &now, TEMP_HUMIDITY_RETRY_INTERVAL);
+    }
+    else {
+        fprintf(stderr,
+                "Temperature/humidity retries exhausted; "
+                "next poll in %u seconds\n",
+                (unsigned int)TEMP_HUMIDITY_INTERVAL);
+
+        environmentRetries = 0;
+        schedule_environment(
+            &now, TEMP_HUMIDITY_INTERVAL);
+    }
+}
+
 void handle_event(struct request* a_request)
 {
 	int retryCounter=0;
@@ -1008,12 +1100,9 @@ void handle_event(struct request* a_request)
 				}
 				break;
 			case GET_TEMP_HUMIDITY:
-				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(TEMP_HUMIDITY)<0)) {
-					printf("retry get temp humidity retry: %d\n",retryCounter);
-					usleep(10000);
-				}
-				break;
-			case GET_CURRENT:
+                processEnvironmentRequest();
+                break;
+            case GET_CURRENT:
 				while ((retryCounter++ < RETRY_MAX) && (ReadSensorData(CURRENTPROBE)<0)) {
 					printf("retry get current retry: %d\n",retryCounter);
 					usleep(10000);
@@ -1563,7 +1652,8 @@ int main(int argc, char *argv[])
     /* Current polling intentionally disabled. */
     /* create_timer(CURRENT_INTERVAL, current_thread); */
 
-    create_timer(TEMP_HUMIDITY_INTERVAL, temp_humidity_thread);
+    create_timer(TEMP_HUMIDITY_SCHEDULER_INTERVAL,
+                 temp_humidity_thread);
 
     if (emailAddressTo != NULL) {
         sendmail(emailAddressTo, emailAddressFrom,

@@ -12,6 +12,23 @@ source = (
 start = source.index("#define EVENT_ATTEMPT_MAX")
 end = source.index("#define SUMP_CYCLE_FIELD", start)
 
+# The environment scheduler has its own regression suite.
+# Isolate it from interrupt and request dispatch tests.
+scheduler_start = source.index(
+    "static struct timespec environmentDeadline;", start
+)
+handler_start = source.index(
+    "void handle_event(", scheduler_start
+)
+
+source = (
+    source[:scheduler_start]
+    + "static void processEnvironmentRequest(void) {}\n"
+    + source[handler_start:]
+)
+
+end = source.index("#define SUMP_CYCLE_FIELD", start)
+
 functions = source[start:end]
 
 harness = r'''
