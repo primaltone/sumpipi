@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -std=gnu11 -Wall -Wextra -O2 -pthread
+CFLAGS = -std=gnu11 -Wall -Wextra -Werror -O2 -pthread
 LDLIBS = -lwiringPi -pthread -lrt -lm
 
 TARGET = ardupi-trixie
