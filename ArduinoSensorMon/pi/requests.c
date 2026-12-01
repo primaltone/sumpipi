@@ -1,162 +1,204 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <pthread.h>     /* pthread functions and data structures     */
+#include <string.h>
+#include <limits.h>
+#include <pthread.h>
+
 #include "requests.h"
 
-#define DEBUG
-#ifdef DEBUG
-// Update the following if needed…
-#define debug_printf(ARGS...) printf(ARGS)
-#else
-#define debug_printf(ARGS...) do {} while (0)
-#endif
-void initRequestList (struct request_list *list, void (*handler)(struct request*)) {
-	pthread_mutexattr_t Attr;
+/*
+ * Synchronization failures are unrecoverable because
+ * queue consistency can no longer be guaranteed.
+ */
+static void check_pthread(int rc, const char *operation)
+{
+    if (rc != 0) {
+        fprintf(stderr, "%s: %s\n",
+                operation, strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
 
-	pthread_mutexattr_init(&Attr);
-	pthread_mutexattr_settype(&Attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&list->request_mutex, &Attr);
+void initRequestList(
+    struct request_list *list,
+    void (*handler)(struct request *))
+{
+    list->requests = NULL;
+    list->last_request = NULL;
+    list->num_requests = 0;
+    list->handler = handler;
 
-	pthread_cond_init(&list->got_request, NULL/* &cattr*/);
+    check_pthread(
+        pthread_mutex_init(&list->request_mutex, NULL),
+        "pthread_mutex_init"
+    );
 
-	list->requests = NULL;     /* head of linked list of requests. */
-	list->last_request = NULL; /* pointer to last request.         */
-	list->num_requests = 0;	/* number of pending requests, initially none */
-	list->handler=handler;
+    check_pthread(
+        pthread_cond_init(&list->got_request, NULL),
+        "pthread_cond_init"
+    );
 }
 
 /*
- * function add_request(): add a request to the requests list
- * algorithm: creates a request structure, adds to the list, and
- *            increases number of pending requests by one.
- * input:     request number, linked list mutex.
- * output:    none.
+ * Internal helper. Caller must hold request_mutex.
  */
-void add_request(struct request_list *list, int request_num, pthread_mutex_t* p_mutex, pthread_cond_t*  p_cond_var)
+static struct request *dequeue_locked(
+    struct request_list *list)
 {
-	int rc;	                    /* return code of pthreads functions.  */
-	struct request* a_request;      /* pointer to newly added request.     */
+    struct request *request = list->requests;
 
-	/* create structure with new request */
-	a_request = (struct request*)malloc(sizeof(struct request));
-	if (!a_request) { /* malloc failed?? */
-		debug_printf("add_request: out of memory\n");
-		exit(1);
-	}
-	a_request->number = request_num;
-	a_request->next = NULL;
+    if (request == NULL)
+        return NULL;
 
-	/* lock the mutex, to assure exclusive access to the list */
-	rc = pthread_mutex_lock(p_mutex);
+    list->requests = request->next;
 
-	/* add new request to the end of the list, updating list */
-	/* pointers as required */
-	if (list->num_requests == 0) { /* special case - list is empty */
-		list->requests = a_request;
-		list->last_request = a_request;
-	}
-	else {
-		list->last_request->next = a_request;
-		list->last_request = a_request;
-	}
+    if (list->requests == NULL)
+        list->last_request = NULL;
 
-	/* increase total number of pending requests by one. */
-	list->num_requests++;
+    list->num_requests--;
+    request->next = NULL;
 
-	/* unlock mutex */
-	rc = pthread_mutex_unlock(p_mutex);
-
-	/* signal the condition variable - there's a new request to handle */
-	rc = pthread_cond_signal(p_cond_var);
+    return request;
 }
 
-/*
- * function get_request(): gets the first pending request from the requests list
- *                         removing it from the list.
- * algorithm: creates a request structure, adds to the list, and
- *            increases number of pending requests by one.
- * input:     request number, linked list mutex.
- * output:    pointer to the removed request, or NULL if none.
- * memory:    the returned request need to be freed by the caller.
- */
-struct request* get_request(struct request_list *list, pthread_mutex_t* p_mutex)
+static void enqueue_request(
+    struct request_list *list,
+    int request_num,
+    int unique)
 {
-	int rc;	                    /* return code of pthreads functions.  */
-	struct request* a_request;      /* pointer to request.                 */
+    struct request *request;
 
-	/* lock the mutex, to assure exclusive access to the list */
-	rc = pthread_mutex_lock(p_mutex);
+    check_pthread(
+        pthread_mutex_lock(&list->request_mutex),
+        "pthread_mutex_lock"
+    );
 
-	if (list->num_requests > 0) {
-		a_request = list->requests;
-		list->requests = a_request->next;
-		if (list->requests == NULL) { /* this was the last request on the list */
-			list->last_request = NULL;
-		}
-		/* decrease the total number of pending requests */
-		list->num_requests--;
-	}
-	else { /* requests list is empty */
-		a_request = NULL;
-	}
+    if (unique) {
+        for (request = list->requests;
+             request != NULL;
+             request = request->next) {
 
-	/* unlock mutex */
-	rc = pthread_mutex_unlock(p_mutex);
+            if (request->number == request_num) {
+                check_pthread(
+                    pthread_mutex_unlock(
+                        &list->request_mutex),
+                    "pthread_mutex_unlock"
+                );
 
-	/* return the request to the caller. */
-	return a_request;
+                return;
+            }
+        }
+    }
+
+    if (list->num_requests == INT_MAX) {
+        fprintf(stderr, "Request queue count overflow\n");
+        exit(EXIT_FAILURE);
+    }
+
+    request = malloc(sizeof(*request));
+
+    if (request == NULL) {
+        fprintf(stderr, "Request allocation failed\n");
+        exit(EXIT_FAILURE);
+    }
+
+    request->number = request_num;
+    request->next = NULL;
+
+    if (list->last_request == NULL)
+        list->requests = request;
+    else
+        list->last_request->next = request;
+
+    list->last_request = request;
+    list->num_requests++;
+
+    check_pthread(
+        pthread_cond_signal(&list->got_request),
+        "pthread_cond_signal"
+    );
+
+    check_pthread(
+        pthread_mutex_unlock(&list->request_mutex),
+        "pthread_mutex_unlock"
+    );
 }
-#if 0
-/* sample callback */
-/*
- * function handle_request(): handle a single given request.
- * algorithm: prints a message stating that the given thread handled
- *            the given request.
- * input:     request pointer, id of calling thread.
- * output:    none.
- */
-void handle_request(struct request* a_request)
+
+void add_request(
+    struct request_list *list,
+    int request_num)
 {
-	if (a_request) {
-		printf("handled request %d\n", a_request->number);
-	}
+    enqueue_request(list, request_num, 0);
 }
-#endif
-/*
- * function handle_requests_loop(): infinite loop of requests handling
- * algorithm: forever, if there are requests to handle, take the first
- *            and handle it. Then wait on the given condition variable,
- *            and when it is signaled, re-do the loop.
- *            increases number of pending requests by one.
- * input:     id of thread, for printing purposes.
- * output:    none.
- */
-void* handle_requests_loop(void* data)
+
+void add_unique_request(
+    struct request_list *list,
+    int request_num)
 {
-	int rc;	                    /* return code of pthreads functions.  */
-	struct request* a_request;      /* pointer to a request.               */
-	struct request_list *list= (struct request_list*)data;
+    enqueue_request(list, request_num, 1);
+}
 
-	/* lock the mutex, to access the requests list exclusively. */
-	rc = pthread_mutex_lock(&list->request_mutex);
+struct request *get_request(
+    struct request_list *list)
+{
+    struct request *request;
 
-	/* do forever.... */
-	while (1) {
-		if (list->num_requests > 0) { /* a request is pending */
-			a_request = get_request(list,&list->request_mutex);
-			if (a_request) { /* got a request - handle it and free it */
-				if (list->handler)
-					list->handler(a_request);
-				free(a_request);
-			}
-		}
-		else {
-			/* wait for a request to arrive. note the mutex will be */
-			/* unlocked here, thus allowing other threads access to */
-			/* requests list.                                       */
-			rc = pthread_cond_wait(&list->got_request, &list->request_mutex);
-			/* and after we return from pthread_cond_wait, the mutex  */
-			/* is locked again, so we don't need to lock it ourselves */
-		}
-	}
+    check_pthread(
+        pthread_mutex_lock(&list->request_mutex),
+        "pthread_mutex_lock"
+    );
+
+    request = dequeue_locked(list);
+
+    check_pthread(
+        pthread_mutex_unlock(&list->request_mutex),
+        "pthread_mutex_unlock"
+    );
+
+    return request;
+}
+
+void *handle_requests_loop(void *data)
+{
+    struct request_list *list = data;
+
+    for (;;) {
+        struct request *request;
+
+        check_pthread(
+            pthread_mutex_lock(&list->request_mutex),
+            "pthread_mutex_lock"
+        );
+
+        /*
+         * Recheck the predicate after every wakeup,
+         * including spurious wakeups.
+         */
+        while (list->requests == NULL) {
+            check_pthread(
+                pthread_cond_wait(
+                    &list->got_request,
+                    &list->request_mutex),
+                "pthread_cond_wait"
+            );
+        }
+
+        request = dequeue_locked(list);
+
+        /*
+         * Release the queue mutex before executing
+         * potentially slow sensor and filesystem work.
+         */
+        check_pthread(
+            pthread_mutex_unlock(&list->request_mutex),
+            "pthread_mutex_unlock"
+        );
+
+        if (list->handler != NULL)
+            list->handler(request);
+
+        free(request);
+    }
+
+    return NULL;
 }

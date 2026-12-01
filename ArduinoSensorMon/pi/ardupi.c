@@ -374,13 +374,13 @@ void errno_abort(char* message) {
 }
 
 void current_thread(union sigval arg) {
-	add_request(&reqList,GET_CURRENT, &reqList.request_mutex, &reqList.got_request);
+	add_unique_request(&reqList, GET_CURRENT);
 }
 void distance_thread(union sigval arg) {
-	add_request(&reqList,GET_DISTANCE, &reqList.request_mutex, &reqList.got_request);
+	add_unique_request(&reqList, GET_DISTANCE);
 }
 void temp_humidity_thread(union sigval arg) {
-	add_request(&reqList,GET_TEMP_HUMIDITY, &reqList.request_mutex, &reqList.got_request);
+	add_unique_request(&reqList, GET_TEMP_HUMIDITY);
 }
 
 void create_timer(unsigned i,void (*func)(union sigval arg)) {
@@ -411,7 +411,7 @@ void create_timer(unsigned i,void (*func)(union sigval arg)) {
 }
 
 void arduinoInterrupt(void) {
-	add_request(&reqList,GET_EVENT, &reqList.request_mutex, &reqList.got_request);
+	add_request(&reqList, GET_EVENT);
 }
 
 int i2cWriteBlock(char * buf, int bytesToWrite, const int fd) {
@@ -1318,9 +1318,9 @@ int main( int argc, char * argv[] ) {
 	}
 
 	/* make sure we get any pending events */
-	add_request(&reqList,GET_EVENT, &reqList.request_mutex, &reqList.got_request);
+	add_request(&reqList, GET_EVENT);
 
-	add_request(&reqList,INIT, &reqList.request_mutex, &reqList.got_request);
+	add_request(&reqList, INIT);
 
 	/* start timers */
 	create_timer(DISTANCE_INTERVAL,distance_thread);
