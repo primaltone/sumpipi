@@ -17,3 +17,7 @@ requests.o: requests.c requests.h
 
 clean:
 	$(RM) $(OBJS) $(TARGET)
+
+.PHONY: test
+test:
+	python3 tests/test_get_response.py

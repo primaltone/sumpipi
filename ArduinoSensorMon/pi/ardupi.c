@@ -326,7 +326,16 @@ int GetEvent(void) {
 		rc = getResponse(rspBuf, sizeof(rspBuf));
 
 		if (rc >= 0) {
-			if (rspBuf[2] == DISTSENSOR1) {
+            if (rc < 3) {
+                printf("Event payload too short: %d bytes\n", rc);
+                return -1;
+            }
+
+            if (rspBuf[2] == DISTSENSOR1) {
+                if (rc < 5) {
+                    printf("Distance event payload too short: %d bytes\n", rc);
+                    return -1;
+                }
 				int strSize;
 				char buf[128];
 				int distance = ((rspBuf[3] << 8) | rspBuf[4]);
@@ -341,6 +350,10 @@ int GetEvent(void) {
 				sendmail(emailAddressTo,emailAddressFrom,"Sump Monitor WARNING!!\n",buf);
 			}
 			else if (rspBuf[2] == CURRENTPROBE) {
+                if (rc < 7) {
+                    printf("Current event payload too short: %d bytes\n", rc);
+                    return -1;
+                }
 				unsigned long time_on = (rspBuf[3] << 24) | (rspBuf[4] << 16) | (rspBuf[5] << 8) | rspBuf[6];
 				// jwd grab timestamp here to indicate "last time ran"
 				sumpRunTime_ms+=time_on;
@@ -388,6 +401,29 @@ int ReadSensorData(int sensorID) {
 	}
 	else {
 		/* parse sensor specific data here or send to caller? maybe send to caller and do interesting stuff there*/
+        int minimumSize;
+
+        switch (sensorID) {
+            case DISTSENSOR1:
+            case CURRENTPROBE:
+                minimumSize = 5;
+                break;
+
+            case TEMP_HUMIDITY:
+                minimumSize = 7;
+                break;
+
+            default:
+                printf("Invalid sensor ID: %d\n", sensorID);
+                return -1;
+        }
+
+        if (rc < minimumSize) {
+            printf("Sensor %d payload too short: expected at least %d, received %d\n",
+                   sensorID, minimumSize, rc);
+            return -1;
+        }
+
 		switch(sensorID) {
 			case DISTSENSOR1:
 				{
@@ -440,49 +476,78 @@ int ReadSensorData(int sensorID) {
 }
 
 int getResponse(char *buf, int bufSize) {
-	int rc;
-	char dataSize, rxCS, SB,sequenceID;
+    int rc;
+    unsigned char dataSize, rxCS, SB, rxSequenceID;
+    unsigned char calcCS;
+    int i;
 
-	if (((rc=getArduinoI2Cdata(&SB, 1, arduinoI2Cfd)) < 0) || (SB != START_BYTE)) {// 1) validate start byte
-		if (rc >=0 ) {
-			printf("searching for 0x%02x but received 0x%02x\n",(char)START_BYTE,SB);	
-		}
-		else {
-			printf("Error reading from I2C device\n");
-		}
-	}
-	else if ((rc=getArduinoI2Cdata(&sequenceID, 1, arduinoI2Cfd)) < 0) {// 3) get sequence 
-		printf("Error reading sequence ID: rc = %d\n",rc);	
-	}
-	else if ((rc=getArduinoI2Cdata(&dataSize, 1, arduinoI2Cfd)) < 0) {// 3) get data size
-		printf("Error reading data size: rc = %d\n",rc);	
-	}
-	else if ((dataSize > bufSize) || ((rc=getArduinoI2Cdata(buf,dataSize,arduinoI2Cfd)) < 0)) {
-		if (rc < 0) {
-			printf("Error block reading from device: rc = %d\n",rc);
-		}
-		else {
-			printf("invalid size: expected < bufSize: %d received dataSize: %d\n",bufSize,dataSize);
-		}
-	}
-	else if((rc=getArduinoI2Cdata(&rxCS,1, arduinoI2Cfd)) < 0) {
-		printf("Error receiving cheksum from device: rc =  %d\n",rc);
-	}
-	else {
-		char calcCS=0;
-		int i;
+    if (buf == NULL || bufSize <= 0) {
+        printf("Invalid response buffer\n");
+        return -1;
+    }
 
-		calcCS = START_BYTE^(char)dataSize^sequenceID;
-		for(i=0;i<dataSize; i++) {
-			calcCS^=buf[i];
-		}
-		if (calcCS != rxCS) {
-			printf("bad checksum. expected 0x%02x but received 0x%02x\n",rxCS,calcCS);
-			rc = -2; // create define?
-		}
-	}
-	if (rc >= 0) rc = dataSize;
-	return rc;
+    /* Validate start byte. */
+    rc = getArduinoI2Cdata((char *)&SB, 1, arduinoI2Cfd);
+    if (rc != 1) {
+        printf("Error reading start byte: rc = %d\n", rc);
+        return -1;
+    }
+
+    if (SB != START_BYTE) {
+        printf("Invalid start byte: expected 0x%02x, received 0x%02x\n",
+               (unsigned int)START_BYTE, (unsigned int)SB);
+        return -1;
+    }
+
+    /* Read sequence ID. */
+    rc = getArduinoI2Cdata((char *)&rxSequenceID, 1, arduinoI2Cfd);
+    if (rc != 1) {
+        printf("Error reading sequence ID: rc = %d\n", rc);
+        return -1;
+    }
+
+    /* Read and validate payload length. */
+    rc = getArduinoI2Cdata((char *)&dataSize, 1, arduinoI2Cfd);
+    if (rc != 1) {
+        printf("Error reading payload length: rc = %d\n", rc);
+        return -1;
+    }
+
+    if (dataSize == 0 || dataSize > bufSize) {
+        printf("Invalid payload length: %u, buffer capacity: %d\n",
+               (unsigned int)dataSize, bufSize);
+        return -1;
+    }
+
+    /* Require a complete payload. */
+    rc = getArduinoI2Cdata(buf, dataSize, arduinoI2Cfd);
+    if (rc != dataSize) {
+        printf("Incomplete payload: expected %u, received %d\n",
+               (unsigned int)dataSize, rc);
+        return -1;
+    }
+
+    /* Read checksum. */
+    rc = getArduinoI2Cdata((char *)&rxCS, 1, arduinoI2Cfd);
+    if (rc != 1) {
+        printf("Error reading checksum: rc = %d\n", rc);
+        return -1;
+    }
+
+    /* Validate checksum using unsigned protocol bytes. */
+    calcCS = START_BYTE ^ dataSize ^ rxSequenceID;
+
+    for (i = 0; i < dataSize; i++) {
+        calcCS ^= (unsigned char)buf[i];
+    }
+
+    if (calcCS != rxCS) {
+        printf("Bad checksum: expected 0x%02x, received 0x%02x\n",
+               (unsigned int)calcCS, (unsigned int)rxCS);
+        return -2;
+    }
+
+    return dataSize;
 }
 
 int SendCmd(const char command, const char subcommand, const char type,
