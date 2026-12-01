@@ -10,7 +10,7 @@ import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-PARSER_VERSION = "1.0.0"
+PARSER_VERSION = "1.1.0"
 
 ROOT = Path.home() / "weather/raw"
 DATABASE = Path.home() / "data/sumppi-weather.db"
@@ -89,6 +89,41 @@ def parse_row(row):
     )
 
 
+def observation_changed(db, location_id, values):
+    """Compare against the latest observation revision."""
+
+    previous = db.execute("""
+        SELECT
+            d.precipitation_mm,
+            d.snowfall_mm,
+            d.snow_depth_mm,
+            d.temperature_min_c,
+            d.temperature_max_c,
+            d.precipitation_trace,
+            d.snowfall_trace,
+            d.precipitation_attributes,
+            d.snowfall_attributes,
+            d.snow_depth_attributes,
+            d.temperature_min_attributes,
+            d.temperature_max_attributes
+        FROM daily_observations d
+        JOIN weather_sources s
+            ON s.id = d.source_id
+        WHERE s.location_id = ?
+          AND d.observation_date = ?
+        ORDER BY
+            s.imported_at_utc DESC,
+            s.id DESC,
+            d.source_row DESC
+        LIMIT 1
+    """, (location_id, values[0])).fetchone()
+
+    if previous is None:
+        return True
+
+    return tuple(previous) != tuple(values[1:-1])
+
+
 def import_file(db, path):
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -163,6 +198,8 @@ def import_file(db, path):
 
         accepted = 0
         rejected = 0
+        unchanged = 0
+        inserted = 0
 
         for row_number, row in enumerate(reader, start=2):
             try:
@@ -184,6 +221,14 @@ def import_file(db, path):
                 ))
 
                 rejected += 1
+                continue
+
+            accepted += 1
+
+            if not observation_changed(
+                db, location_id, values
+            ):
+                unchanged += 1
                 continue
 
             db.execute("""
@@ -210,7 +255,7 @@ def import_file(db, path):
                 )
             """, (source_id, row_number, *values))
 
-            accepted += 1
+            inserted += 1
 
         db.execute("""
             UPDATE weather_sources
@@ -222,6 +267,8 @@ def import_file(db, path):
     print(f"SHA-256: {digest}")
     print(f"Accepted: {accepted}")
     print(f"Rejected: {rejected}")
+    print(f"Unchanged: {unchanged}")
+    print(f"Inserted revisions: {inserted}")
 
 
 def main():

@@ -1,0 +1,19 @@
+[Unit]
+Description=SumpPi NOAA daily weather acquisition
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-weather-daily-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.weather.daily
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=180
+UMask=0027
+StandardOutput=journal
+StandardError=journal

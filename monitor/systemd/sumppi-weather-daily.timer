@@ -1,0 +1,11 @@
+[Unit]
+Description=SumpPi daily NOAA weather refresh
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 America/New_York
+Persistent=true
+AccuracySec=30s
+Unit=sumppi-weather-daily.service
+
+[Install]
+WantedBy=timers.target
