@@ -105,6 +105,7 @@ def read_sensor(path, parser, max_age, now=None):
         "max_age_seconds": max_age,
         "data": None,
         "error": None,
+        "sample_identity": None,
     }
 
     try:
@@ -114,7 +115,14 @@ def read_sensor(path, parser, max_age, now=None):
             # Read metadata from the same open file.
             # ardupi replaces live files atomically.
             import os
-            modified = os.fstat(handle.fileno()).st_mtime
+            metadata = os.fstat(handle.fileno())
+            modified = metadata.st_mtime
+
+            result["sample_identity"] = (
+                metadata.st_dev,
+                metadata.st_ino,
+                metadata.st_mtime_ns,
+            )
 
         age = now - modified
         result["age_seconds"] = round(age, 3)

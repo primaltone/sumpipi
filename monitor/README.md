@@ -78,3 +78,53 @@ integration steps.
 Run regression tests from the repository root:
 
     python3 -m unittest discover -s monitor/tests -v
+
+## Continuous dry-run monitoring
+
+The continuous monitor observes existing live statistics
+files without communicating directly with the Arduino.
+
+Sample identity consists of the filesystem device,
+inode and nanosecond modification timestamp.
+
+Internally increasing sample identifiers prevent wall-clock
+corrections from disrupting sample ordering.
+
+Duplicate observations neither advance nor interrupt
+alarm confirmation.
+
+The monitor also uses monotonic time to detect files
+that have stopped updating.
+
+Default operating parameters:
+
+- File observation interval: 200 milliseconds.
+- Health summary interval: 300 seconds.
+- Duration: unlimited unless explicitly specified.
+- External notifications: disabled.
+
+Run a short validation:
+
+    python3 -m monitor.app.dry_run --duration 15 --summary-interval 5
+
+Run a twelve-hour observation:
+
+    python3 -m monitor.app.dry_run --duration 43200
+
+Output consists of JSON Lines records containing:
+
+- Monitor startup and shutdown.
+- Sensor availability transitions.
+- Individual suspect water measurements.
+- Water alarms and recoveries.
+- Sensor fault events and recoveries.
+- Periodic health summaries.
+
+The monitor does not modify acquisition files or historical
+logs. Alarm state is currently maintained in memory.
+
+Observation of the latest live file cannot guarantee
+capture of every acquisition sample.
+
+This implementation is for diagnostic dry-run monitoring.
+It does not yet provide external alarm delivery.
