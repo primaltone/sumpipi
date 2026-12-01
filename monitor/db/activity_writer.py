@@ -24,7 +24,7 @@ from monitor.db.resolutions import (
 from monitor.db.discovery import DEFAULT_LOG_ROOT
 
 
-ALGORITHM_VERSION = "1.1.0"
+ALGORITHM_VERSION = "1.2.0"
 INT64_MAX = (1 << 63) - 1
 
 
@@ -105,7 +105,8 @@ def reconstruct_database(
     *,
     config=None,
     resolutions=None,
-    log_root=DEFAULT_LOG_ROOT
+    log_root=DEFAULT_LOG_ROOT,
+    fast_path=True
 ):
 
     if db.in_transaction:
@@ -160,6 +161,7 @@ def reconstruct_database(
             ALGORITHM_VERSION,
             json.dumps({
                 **asdict(config),
+                "fast_path": fast_path,
                 "resolutions": [
                     resolutions[key]
                     for key in sorted(resolutions)
@@ -195,6 +197,28 @@ def reconstruct_database(
                 source_line=row["source_line"],
                 source_offset=row["source_offset"]
             )
+
+            # Unchanged observations do not alter
+            # reconstruction totals, segment identity,
+            # suspension state or pending reset state.
+            #
+            # Retain validation and the immediate
+            # predecessor. Never bypass explicit
+            # historical resolution processing.
+
+            if (
+                fast_path
+                and engine.previous is not None
+                and sample.cycles == engine.previous.cycles
+                and sample.runtime_ms == engine.previous.runtime_ms
+                and (
+                    row["relative_path"],
+                    row["source_offset"]
+                ) not in resolutions
+            ):
+                engine.previous = sample
+                previous = row
+                continue
 
             result = engine.observe(
                 sample,

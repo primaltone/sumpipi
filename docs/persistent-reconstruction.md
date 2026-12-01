@@ -2,7 +2,7 @@
 
 ## Algorithm version
 
-1.1.0
+1.2.0
 
 ## Purpose
 
@@ -131,3 +131,60 @@ invalidate the nominal estimate.
 - Full archive reconstruction remains pending.
 - Documented lifetime activity may exclude activity lost
   during historical monitoring outages and counter resets.
+
+
+## Reconstruction optimization
+
+Algorithm version 1.2.0 introduces a conservative
+fast path for unchanged counter observations.
+
+Counter validation and immediate predecessor tracking
+are preserved. Explicit historical resolutions always
+use the complete reconstruction state machine.
+
+The reference implementation remains available
+by passing fast_path=False to reconstruct_database().
+
+Historical validation:
+
+| Dataset | Reference | Optimized |
+| --- | ---: | ---: |
+| April 2020, 51,817 observations | 7.820s | 4.719s |
+| Representative, 465,854 observations | 71.844s | 44.825s |
+
+All persistent activity records, segment boundaries,
+discontinuities, applied resolutions and reconstruction
+totals matched.
+
+The representative benchmark contains intentionally
+nonconsecutive dates. Its activity totals are not
+authoritative historical statistics.
+
+The optimized path is enabled by default.
+
+Further conversion optimization is not a priority.
+Correctness, maintainability, unattended execution
+and useful historical analytics take precedence.
+
+## Import performance
+
+Representative historical import benchmark:
+
+- Physical records: 696,202
+- Valid records: 696,191
+- Rejected records: 11
+- Source data: 49.65 MiB
+- SQLite storage: 86.56 MiB
+- Elapsed time: approximately 147 seconds
+
+The selected full-import batch size is 20,000 records.
+The CLI default remains unchanged.
+
+Full archive estimates:
+
+- Approximately 94 million measurements
+- Approximately 11.44 GiB raw SQLite storage
+- Import planning budget: 6-8 hours
+
+These estimates exclude future analytics indexes
+and derived tables.
