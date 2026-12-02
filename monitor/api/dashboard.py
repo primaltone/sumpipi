@@ -4,6 +4,7 @@ from pathlib import Path
 
 from monitor.api.app import create_app
 from monitor.api.security import install
+from monitor.api.owner_operations import blueprint as owner_blueprint
 
 
 def create_dashboard():
@@ -19,4 +20,5 @@ def create_dashboard():
     })
 
     install(app)
+    app.register_blueprint(owner_blueprint)
     return app

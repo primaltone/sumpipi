@@ -61,6 +61,15 @@ def initialize_database(path):
                 )
             """)
 
+    with closing(sqlite3.connect(path)) as db:
+        with db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS owner_sessions (
+                    token TEXT PRIMARY KEY,
+                    expires_at REAL NOT NULL
+                )
+            """)
+
     os.chmod(path, 0o600)
 
 
@@ -144,6 +153,61 @@ def owner_transport():
     )
 
 
+def create_owner_session():
+    token = secrets.token_urlsafe(32)
+    expires = time.time() + SESSION_HOURS * 3600
+
+    with closing(sqlite3.connect(
+        current_app.config["OWNER_AUTH_DATABASE"],
+        timeout=5,
+    )) as db:
+        with db:
+            db.execute("""
+                DELETE FROM owner_sessions
+                WHERE expires_at <= ?
+            """, (time.time(),))
+
+            db.execute("""
+                INSERT INTO owner_sessions(token, expires_at)
+                VALUES (?, ?)
+            """, (token, expires))
+
+    return token, expires
+
+
+def revoke_owner_session(token):
+    if not isinstance(token, str):
+        return
+
+    with closing(sqlite3.connect(
+        current_app.config["OWNER_AUTH_DATABASE"],
+        timeout=5,
+    )) as db:
+        with db:
+            db.execute("""
+                DELETE FROM owner_sessions
+                WHERE token=?
+            """, (token,))
+
+
+def owner_session_exists(token):
+    if not isinstance(token, str):
+        return False
+
+    try:
+        with closing(sqlite3.connect(
+            current_app.config["OWNER_AUTH_DATABASE"],
+            timeout=2,
+        )) as db:
+            return db.execute("""
+                SELECT 1 FROM owner_sessions
+                WHERE token=? AND expires_at>?
+            """, (token, time.time())).fetchone() is not None
+
+    except (sqlite3.Error, OSError):
+        return False
+
+
 def is_owner():
     if not owner_transport():
         return False
@@ -154,6 +218,9 @@ def is_owner():
         session.get("role") == "owner"
         and isinstance(expires, (int, float))
         and expires > time.time()
+        and owner_session_exists(
+            session.get("owner_session")
+        )
     )
 
 
@@ -256,9 +323,9 @@ def status():
         ),
         "permissions": {
             "view_dashboard": True,
-            "acknowledge_incidents": False,
+            "acknowledge_incidents": owner,
             "silence_reminders": False,
-            "add_incident_notes": False,
+            "add_incident_notes": owner,
             "change_operational_settings": False,
         },
     })
@@ -335,13 +402,22 @@ def login():
             401,
         )
 
+    try:
+        revoke_owner_session(session.get("owner_session"))
+        token, expires = create_owner_session()
+    except (sqlite3.Error, OSError):
+        return error(
+            "authentication_unavailable",
+            "Authentication temporarily unavailable.",
+            503,
+        )
+
     session.clear()
     session.permanent = True
 
     session["role"] = "owner"
-    session["owner_expires"] = (
-        time.time() + SESSION_HOURS * 3600
-    )
+    session["owner_session"] = token
+    session["owner_expires"] = expires
     session["csrf_token"] = secrets.token_urlsafe(32)
 
     return jsonify({
@@ -355,6 +431,15 @@ def login():
 @blueprint.post("/logout")
 @require_owner
 def logout():
+    try:
+        revoke_owner_session(session.get("owner_session"))
+    except (sqlite3.Error, OSError):
+        return error(
+            "logout_unavailable",
+            "Logout temporarily unavailable.",
+            503,
+        )
+
     session.clear()
 
     return jsonify({

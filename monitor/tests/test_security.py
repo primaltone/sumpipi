@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 
 from pathlib import Path
 
@@ -200,7 +201,7 @@ class SecurityTests(unittest.TestCase):
         )
 
         # Verify that expired failures are removed.
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("""
                 UPDATE login_failures
                 SET attempted_at=?

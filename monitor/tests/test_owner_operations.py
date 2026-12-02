@@ -1,0 +1,271 @@
+import json
+import secrets
+import tempfile
+import unittest
+
+from pathlib import Path
+
+from flask import Flask
+from werkzeug.security import generate_password_hash
+
+from monitor.api import security, owner_operations
+from monitor.app.production_alarm import Monitor
+from monitor.app.alarm_engine import AlarmState
+
+
+ORIGIN = "https://sumppi.example.test"
+PASSWORD = "temporary-test-password"
+
+
+class OwnerOperationTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.password_hash = generate_password_hash(
+            PASSWORD, method="scrypt"
+        )
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        root = Path(directory.name)
+
+        config = root / "auth.json"
+        config.write_text(json.dumps({
+            "password_hash": self.password_hash,
+            "secret_key": secrets.token_hex(32),
+            "origin": ORIGIN,
+        }))
+        config.chmod(0o600)
+
+        self.monitor = Monitor(root / "alarms.db")
+        self.addCleanup(self.monitor.db.close)
+
+        self.monitor.alarm.state = AlarmState.HIGH
+        self.monitor.height = 15
+        self.monitor.incident_peak = 15
+        self.monitor.save(("high_water",))
+
+        self.incident_id = self.monitor.db.execute("""
+            SELECT id FROM alarm_incidents
+        """).fetchone()[0]
+
+        self.app = Flask(__name__)
+        self.app.config.update(
+            TESTING=True,
+            ALARM_DATABASE=root / "alarms.db",
+        )
+
+        security.install(
+            self.app, config, root / "auth.db"
+        )
+
+        self.app.register_blueprint(
+            owner_operations.blueprint
+        )
+
+        self.client = self.app.test_client()
+        self.csrf = None
+
+    def login(self):
+        response = self.client.post(
+            "/api/v1/auth/login",
+            base_url=ORIGIN,
+            headers={"Origin": ORIGIN},
+            json={"password": PASSWORD},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.csrf = response.get_json()["csrf_token"]
+
+    def post(self, action, payload=None, csrf=True,
+             incident_id=None):
+
+        headers = {"Origin": ORIGIN}
+
+        if csrf and self.csrf:
+            headers["X-CSRF-Token"] = self.csrf
+
+        incident_id = (
+            self.incident_id
+            if incident_id is None
+            else incident_id
+        )
+
+        return self.client.post(
+            f"/api/v1/owner/incidents/{incident_id}/{action}",
+            base_url=ORIGIN,
+            headers=headers,
+            json=payload,
+        )
+
+    def audit_count(self):
+        return self.monitor.db.execute("""
+            SELECT COUNT(*) FROM alarm_incident_actions
+        """).fetchone()[0]
+
+    def test_guest_rejected(self):
+        self.assertEqual(
+            self.post("acknowledge").status_code, 401
+        )
+        self.assertEqual(self.audit_count(), 0)
+
+    def test_csrf_required(self):
+        self.login()
+
+        self.assertEqual(
+            self.post("acknowledge", csrf=False).status_code,
+            403
+        )
+        self.assertEqual(self.audit_count(), 0)
+
+    def test_acknowledgment(self):
+        self.login()
+
+        result = self.post("acknowledge")
+
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.get_json()["changed"])
+        self.assertEqual(self.audit_count(), 1)
+
+        self.assertEqual(
+            self.monitor.alarm.state, AlarmState.HIGH
+        )
+
+        result = self.post("acknowledge")
+
+        self.assertFalse(result.get_json()["changed"])
+        self.assertEqual(self.audit_count(), 1)
+
+    def test_recovered_incident(self):
+        self.login()
+
+        self.monitor.alarm.state = AlarmState.NORMAL
+        self.monitor.save(("recovery",))
+
+        self.assertEqual(
+            self.post("acknowledge").status_code, 409
+        )
+
+    def test_missing_incident(self):
+        self.login()
+
+        self.assertEqual(
+            self.post(
+                "acknowledge", incident_id=9999
+            ).status_code,
+            404
+        )
+
+    def test_add_note(self):
+        self.login()
+
+        response = self.post(
+            "notes", {"note": "Checked float switch."}
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.audit_count(), 1)
+
+        row = self.monitor.db.execute("""
+            SELECT note FROM alarm_incident_notes
+        """).fetchone()
+
+        self.assertEqual(row["note"], "Checked float switch.")
+
+    def test_invalid_notes(self):
+        self.login()
+
+        for note in ("", " ", "x" * 2001, None, 123):
+            self.assertEqual(
+                self.post(
+                    "notes", {"note": note}
+                ).status_code,
+                400
+            )
+
+        self.assertEqual(self.audit_count(), 0)
+
+    def test_notes_private(self):
+        path = (
+            f"/api/v1/owner/incidents/"
+            f"{self.incident_id}/notes"
+        )
+
+        response = self.client.get(
+            path, base_url=ORIGIN
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+        self.login()
+
+        self.post("notes", {"note": "Private note"})
+
+        response = self.client.get(
+            path, base_url=ORIGIN
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json()["notes"][0]["note"],
+            "Private note"
+        )
+
+    def test_revoked_cookie_rejected(self):
+        self.login()
+
+        cookie = self.client.get_cookie(
+            "sumppi_owner",
+            domain="sumppi.example.test",
+            path="/api/v1/",
+        )
+
+        self.assertIsNotNone(cookie)
+
+        response = self.client.post(
+            "/api/v1/auth/logout",
+            base_url=ORIGIN,
+            headers={
+                "Origin": ORIGIN,
+                "X-CSRF-Token": self.csrf,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        self.client.set_cookie(
+            "sumppi_owner",
+            cookie.value,
+            domain="sumppi.example.test",
+            path="/api/v1/",
+        )
+
+        self.assertEqual(
+            self.post("acknowledge").status_code, 401
+        )
+
+    def test_silencing_not_enabled(self):
+        self.login()
+
+        response = self.client.get(
+            "/api/v1/auth/status",
+            base_url=ORIGIN,
+        )
+
+        permissions = response.get_json()["permissions"]
+
+        self.assertTrue(
+            permissions["acknowledge_incidents"]
+        )
+        self.assertTrue(
+            permissions["add_incident_notes"]
+        )
+        self.assertFalse(
+            permissions["silence_reminders"]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

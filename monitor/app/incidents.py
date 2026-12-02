@@ -103,6 +103,18 @@ def initialize(db):
     for statement in SCHEMA:
         db.execute(statement)
 
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS alarm_incident_actions (
+            id INTEGER PRIMARY KEY,
+            incident_id INTEGER NOT NULL
+                REFERENCES alarm_incidents(id),
+            created_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            action TEXT NOT NULL
+        )
+    """)
+
+
 
 def active_incidents(db):
     return db.execute("""
