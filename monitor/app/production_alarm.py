@@ -14,6 +14,7 @@ from .live_data import read_live_data, DEFAULT_LIVE_DIR
 from .alarm_engine import AlarmEngine, AlarmState, load_config
 from .sensor_quality import SensorQualityEngine, load_quality_config
 from .dry_run import SampleTracker
+from . import incidents
 
 from monitor.notifications.ntfy import notify, NotificationError
 
@@ -47,6 +48,7 @@ def connect(path):
     db = sqlite3.connect(path, timeout=5)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA busy_timeout=5000")
+    db.execute("PRAGMA foreign_keys=ON")
     return db
 
 
@@ -80,6 +82,7 @@ def initialize(path):
         ON alarm_events(delivered_at, next_attempt);
     """)
 
+    incidents.initialize(db)
     db.commit()
     os.chmod(path, 0o640)
 
@@ -106,6 +109,7 @@ class Monitor:
         self.status = "starting"
         self.height = None
         self.last_save = 0
+        self.incident_peak = None
 
         row = self.db.execute(
             "SELECT state_json FROM alarm_state WHERE id=1"
@@ -170,6 +174,17 @@ class Monitor:
                     state_json=excluded.state_json
             """, (now, state))
 
+            incident_mapping = incidents.synchronize(
+                self.db,
+                self.snapshot(),
+                now,
+                events,
+                self.incident_peak,
+                plausible_limit=(
+                    self.quality.config.suspect_water_height_in
+                ),
+            )
+
             for event in events:
                 priority = PRIORITIES.get(event, "high")
 
@@ -218,7 +233,7 @@ class Monitor:
 
                 message += f". Event time: {now}"
 
-                self.db.execute("""
+                cursor = self.db.execute("""
                     INSERT INTO alarm_events (
                         timestamp, event, priority,
                         message, state_json
@@ -229,11 +244,19 @@ class Monitor:
                     message, state
                 ))
 
+                incidents.link_event(
+                    self.db,
+                    cursor.lastrowid,
+                    event,
+                    incident_mapping,
+                )
+
                 print(
                     f"{now} ALARM {event}: {message}",
                     flush=True
                 )
 
+        self.incident_peak = None
         self.last_save = time.monotonic()
 
     def evaluate(self, sensor, now):
@@ -318,6 +341,21 @@ class Monitor:
 
             if alarm:
                 events.append(alarm.kind)
+
+            if (
+                result.new_sample
+                and result.usable_for_alarm
+                and self.alarm.state != AlarmState.NORMAL
+                and incidents.plausible_height(
+                    height,
+                    self.quality.config.suspect_water_height_in,
+                )
+            ):
+                self.incident_peak = (
+                    height
+                    if self.incident_peak is None
+                    else max(self.incident_peak, height)
+                )
 
         if events or now - self.last_save >= 5:
             self.save(events)

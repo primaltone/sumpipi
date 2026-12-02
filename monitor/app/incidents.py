@@ -113,16 +113,19 @@ def active_incidents(db):
     """).fetchall()
 
 
-def plausible_height(value):
+def plausible_height(value, limit=32):
     return (
         isinstance(value, (float, int))
         and not isinstance(value, bool)
         and math.isfinite(value)
-        and 0 <= value < 32
+        and 0 <= value < limit
     )
 
 
-def synchronize(db, state, now, events=(), peak=None):
+def synchronize(
+    db, state, now, events=(), peak=None,
+    plausible_limit=32,
+):
     """Synchronize incidents with authoritative detector state.
 
     Caller owns the transaction. Returns category-to-incident
@@ -159,7 +162,7 @@ def synchronize(db, state, now, events=(), peak=None):
         height = (
             peak
             if category == "water"
-            and plausible_height(peak)
+            and plausible_height(peak, plausible_limit)
             else None
         )
 
@@ -202,9 +205,19 @@ def synchronize(db, state, now, events=(), peak=None):
 
             db.execute("""
                 UPDATE alarm_incidents
-                SET recovered_at=?, updated_at=?
+                SET recovered_at=?, updated_at=?,
+                    peak_water_height_in=CASE
+                        WHEN ? IS NULL
+                            THEN peak_water_height_in
+                        WHEN peak_water_height_in IS NULL
+                            THEN ?
+                        ELSE MAX(peak_water_height_in, ?)
+                    END
                 WHERE id=?
-            """, (now, now, incident_id))
+            """, (
+                now, now, height, height, height,
+                incident_id
+            ))
 
             continue
 

@@ -165,3 +165,96 @@ def events():
             "status": "unavailable",
             "events": []
         })
+
+
+@blueprint.get("/incidents")
+def incident_history():
+    """Read-only incident archive; active incidents first."""
+
+    try:
+        limit = int(request.args.get("limit", "100"))
+        if not 1 <= limit <= 1000:
+            raise ValueError
+    except ValueError:
+        return jsonify({
+            "schema_version": 1,
+            "error": {
+                "code": "invalid_limit",
+                "message": "Limit must be 1 through 1000",
+            },
+        }), 400
+
+    try:
+        with closing(connect()) as db:
+
+            db.execute("BEGIN")
+
+            exists = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table'
+                  AND name='alarm_incidents'
+            """).fetchone()
+
+            if not exists:
+                return jsonify({
+                    "schema_version": 1,
+                    "status": "not_initialized",
+                    "incidents": [],
+                    "counts": None,
+                })
+
+            counts = db.execute("""
+                SELECT
+                    COUNT(*) AS total,
+                    COUNT(CASE
+                        WHEN recovered_at IS NULL
+                        THEN 1 END) AS active,
+                    COUNT(CASE
+                        WHEN recovered_at IS NULL
+                         AND acknowledged_at IS NULL
+                        THEN 1 END) AS unacknowledged,
+                    COUNT(CASE
+                        WHEN recovered_at IS NOT NULL
+                        THEN 1 END) AS recovered
+                FROM alarm_incidents
+            """).fetchone()
+
+            rows = db.execute("""
+                SELECT
+                    i.id,
+                    i.category,
+                    i.started_at,
+                    i.updated_at,
+                    i.recovered_at,
+                    i.current_severity,
+                    i.highest_severity,
+                    i.peak_water_height_in,
+                    i.acknowledged_at,
+                    i.origin,
+                    (
+                        SELECT COUNT(*)
+                        FROM alarm_incident_events e
+                        WHERE e.incident_id=i.id
+                    ) AS event_count
+                FROM alarm_incidents i
+                ORDER BY
+                    (i.recovered_at IS NOT NULL),
+                    i.id DESC
+                LIMIT ?
+            """, (limit,)).fetchall()
+
+            return jsonify({
+                "schema_version": 1,
+                "status": "ok",
+                "incidents": [dict(row) for row in rows],
+                "counts": dict(counts),
+                "limit": limit,
+            })
+
+    except (sqlite3.Error, OSError):
+        return jsonify({
+            "schema_version": 1,
+            "status": "unavailable",
+            "incidents": [],
+            "counts": None,
+        })
