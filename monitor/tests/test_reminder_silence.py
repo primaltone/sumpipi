@@ -188,6 +188,7 @@ class SilenceTests(unittest.TestCase):
 
         self.monitor.db.close()
         self.monitor = Monitor(self.path)
+        self.addCleanup(self.monitor.db.close)
         self.db = self.monitor.db
 
         self.monitor.save(("reminder",))
