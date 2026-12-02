@@ -1,0 +1,18 @@
+[Unit]
+Description=SumpPi production water alarm monitor
+After=sump_service.service network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-alarm-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.app.production_alarm
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
