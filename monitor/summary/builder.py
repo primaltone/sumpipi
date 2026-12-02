@@ -125,11 +125,13 @@ def build_day(raw, destination, start):
                     "Source observation count mismatch."
                 )
 
-            destination.execute("""
-                DELETE FROM water_summary
-                WHERE bucket_start_epoch >= ?
-                  AND bucket_start_epoch < ?
-            """, (start, end))
+            for resolution in (60, 3600, DAY):
+                destination.execute("""
+                    DELETE FROM water_summary
+                    WHERE resolution_seconds = ?
+                      AND bucket_start_epoch >= ?
+                      AND bucket_start_epoch < ?
+                """, (resolution, start, end))
 
             for minute, summary in sorted(minutes.items()):
                 write_summary(
