@@ -410,12 +410,20 @@
                 `${label} · ${title}: `
                 + (finite(nearest.value)
                     ? `${number(nearest.value, 2)} ${unit}`
-                    : "Missing")
+                    : nearest.coverage === "filtered"
+                        ? "Filtered by quality policy"
+                        : "Missing")
                 + (finite(nearest.min)
                     ? ` · Min ${number(nearest.min, 2)}`
                     : "")
                 + (finite(nearest.max)
                     ? ` · Max ${number(nearest.max, 2)}`
+                    : "")
+                + (nearest.quality
+                    ? ` · Quality: ${nearest.quality}`
+                    : "")
+                + (nearest.reasons?.length
+                    ? ` · ${nearest.reasons.join(", ")}`
                     : "");
         });
 
@@ -532,6 +540,63 @@
     function renderEnvironmentAnalysis(result) {
         const raw = result.resolution === "raw";
 
+        const selected = raw
+            ? result.points.length
+            : sum(result.points.map(p => p.selected_count));
+
+        summaryCard(
+            "Selected observations",
+            number(selected, 0)
+        );
+
+        summaryCard(
+            "Quality selection",
+            result.quality === "suspect"
+                ? "Suspect and invalid"
+                : result.quality === "all"
+                    ? "All observations"
+                    : "Valid only"
+        );
+
+        if (!raw) {
+            const observed = sum(
+                result.points.map(p => p.observed_count)
+            );
+
+            summaryCard(
+                "Excluded observations",
+                number(observed - selected, 0)
+            );
+
+            summaryCard(
+                "Suspect observations",
+                number(sum(result.points.map(
+                    p => p.suspect_count
+                )), 0)
+            );
+
+            summaryCard(
+                "Invalid observations",
+                number(sum(result.points.map(
+                    p => p.invalid_count
+                )), 0)
+            );
+
+            summaryCard(
+                "Filtered intervals",
+                result.points.filter(
+                    p => p.coverage_status === "filtered"
+                ).length
+            );
+
+            summaryCard(
+                "Missing intervals",
+                result.points.filter(
+                    p => p.coverage_status === "missing"
+                ).length
+            );
+        }
+
         for (const [field, label, unit, color] of [
             ["temperature_f", "Temperature", "°F", "#efb34f"],
             ["humidity_pct", "Relative humidity", "%", "#4db6ed"]
@@ -541,7 +606,11 @@
                 x: pointEpoch(p),
                 value: raw ? p[field] : p[field]?.average,
                 min: raw ? p[field] : p[field]?.min,
-                max: raw ? p[field] : p[field]?.max
+                max: raw ? p[field] : p[field]?.max,
+                coverage: p.coverage_status,
+                quality: p.measurement_quality,
+                reasons: p.quality_reasons,
+                count: raw ? 1 : p.selected_count
             }));
 
             summaryCard(`${label} minimum`,
@@ -719,7 +788,7 @@ async function loadAnalysis() {
                 max_points: 1000
             };
 
-            if (page === "water") {
+            if (page === "water" || page === "environment") {
                 parameters.quality = $("analysis-quality").value;
             }
         }
@@ -771,6 +840,16 @@ async function loadAnalysis() {
                 note += " · Aggregates are sample-weighted.";
             }
 
+            if (page === "environment") {
+                note += " · Quality policy "
+                    + result.quality_policy_version;
+                note += result.quality === "valid"
+                    ? " · Questionable observations excluded."
+                    : result.quality === "suspect"
+                        ? " · Suspect and invalid observations."
+                        : " · Unfiltered observations.";
+            }
+
             setText("analysis-status", note);
 
             $("analysis-export").disabled = count === 0;
@@ -808,7 +887,14 @@ async function loadAnalysis() {
         }
 
         const rows = lastResult.points.map(flattenRow =>
-            flatten(flattenRow)
+            flatten({
+                ...flattenRow,
+                ...(lastResult.quality_policy_version ? {
+                    quality_selection: lastResult.quality,
+                    quality_policy_version:
+                        lastResult.quality_policy_version
+                } : {})
+            })
         );
 
         const columns = [...new Set(
@@ -921,7 +1007,8 @@ async function loadAnalysis() {
         setText("detail-description", pages[page].description);
         setText("analysis-chart-title", pages[page].title);
 
-        $("quality-control").hidden = page !== "water";
+        $("quality-control").hidden =
+            !["water", "environment"].includes(page);
 
         $("resolution-control").hidden = page === "weather";
 
