@@ -1,0 +1,670 @@
+"use strict";
+
+const API = "/api/v1";
+const LOCAL_ZONE = "America/New_York";
+const $ = id => document.getElementById(id);
+
+function dashboardPreferences() {
+    try {
+        return JSON.parse(
+            localStorage.getItem("sumppi.preferences.v1")
+            || "{}"
+        ) || {};
+    } catch {
+        return {};
+    }
+}
+
+function automaticRefresh(callback, milliseconds) {
+    return setInterval(() => {
+        if (dashboardPreferences().liveRefresh !== "disabled") {
+            callback();
+        }
+    }, milliseconds);
+}
+
+
+function setText(id, value) {
+    $(id).textContent = value ?? "--";
+}
+
+function number(value, digits = 1) {
+    if (value === null || value === undefined) return "--";
+
+    const n = Number(value);
+
+    if (!Number.isFinite(n)) return "--";
+
+    return n.toLocaleString("en-US", {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+    });
+}
+
+function integerString(value) {
+    try {
+        return BigInt(value).toLocaleString("en-US");
+    } catch {
+        return "--";
+    }
+}
+
+async function api(path, parameters = {}) {
+    const query = new URLSearchParams(parameters);
+    const suffix = query.size ? `?${query}` : "";
+
+    const response = await fetch(
+        `${API}${path}${suffix}`,
+        {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8000)
+        }
+    );
+
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
+
+    const result = await response.json();
+
+    if (result.schema_version !== 1) {
+        throw new Error("Unsupported API schema");
+    }
+
+    return result;
+}
+
+function connection(status, message) {
+    $("connection-dot").className =
+        `status-dot ${status}`;
+
+    setText("connection-status", message);
+}
+
+function sensorAge(sensor) {
+    if (!sensor) return "Sensor unavailable";
+
+    if (sensor.status !== "ok") {
+        return `Sensor status: ${sensor.status}`;
+    }
+
+    if (!Number.isFinite(sensor.age_seconds)) {
+        return "Update time unavailable";
+    }
+
+    return `Updated ${Math.max(
+        0, Math.floor(sensor.age_seconds)
+    )} seconds ago`;
+}
+
+function renderWater(sensor) {
+    const data = sensor?.data;
+
+    const height = data?.water_height_in
+        ?? data?.height_in
+        ?? data?.water_height;
+
+    const available =
+        sensor?.status === "ok"
+        && height !== null
+        && height !== undefined
+        && Number.isFinite(Number(height));
+
+    const suspect =
+        sensor?.measurement_quality === "suspect"
+        || Number(height) < 0
+        || Number(height) >= 32;
+
+    setText("water-height",
+        available ? number(height, 2) : "--"
+    );
+
+    $("tank-water").style.height =
+        available && !suspect
+            ? `${Math.max(
+                0, Math.min(100, Number(height) / 21 * 100)
+            )}%`
+            : "0%";
+
+    let message = "Measurement unavailable";
+    let style = "warning";
+
+    if (available && suspect) {
+        message = "Suspect measurement";
+    } else if (available && Number(height) >= 18) {
+        message = "Above critical threshold";
+        style = "error";
+    } else if (available && Number(height) >= 14) {
+        message = "Above high-water threshold";
+    } else if (available) {
+        message = "Below alarm thresholds";
+        style = "good";
+    }
+
+    $("water-status").className = style;
+    setText("water-status", message);
+    setText("water-updated", sensorAge(sensor));
+}
+
+function renderEnvironment(sensor) {
+    const data = sensor?.data;
+    const healthy = sensor?.status === "ok";
+
+    const temperature =
+        data?.temperature_f ?? data?.temperature;
+
+    const humidity =
+        data?.humidity_percent ?? data?.humidity_pct ?? data?.humidity;
+
+    setText("temperature",
+        healthy ? number(temperature, 1) : "--"
+    );
+
+    setText("humidity",
+        healthy ? number(humidity, 1) : "--"
+    );
+
+    const valid = healthy
+        && temperature !== null
+        && temperature !== undefined
+        && humidity !== null
+        && humidity !== undefined
+        && Number.isFinite(Number(temperature))
+        && Number.isFinite(Number(humidity))
+        && Number(humidity) >= 0
+        && Number(humidity) <= 100;
+
+    $("environment-status").className =
+        valid ? "sensor-status good"
+              : "sensor-status warning";
+
+    setText("environment-status",
+        valid ? "Sensor healthy" : "Sensor unavailable"
+    );
+
+    setText("environment-updated", sensorAge(sensor));
+}
+
+let liveBusy = false;
+
+async function refreshLive() {
+    if (liveBusy) return;
+    liveBusy = true;
+
+    try {
+        const result = await api("/live");
+
+        const sump = result.sump ?? result.water
+            ?? result.sensors?.sump
+            ?? result.sensors?.water;
+
+        const environment = result.environment
+            ?? result.sensors?.environment;
+
+        renderWater(sump);
+        renderEnvironment(environment);
+
+        const healthy =
+            sump?.status === "ok"
+            && environment?.status === "ok";
+
+        connection(
+            healthy ? "ok" : "warning",
+            healthy ? "Connected" : "Data degraded"
+        );
+
+    } catch {
+        connection("error", "Connection unavailable");
+        renderWater(null);
+        renderEnvironment(null);
+
+    } finally {
+        liveBusy = false;
+    }
+}
+
+
+let lastCycleEpoch = null;
+
+function updateCycleElapsed() {
+    if (lastCycleEpoch === null) return;
+
+    let seconds = Math.max(
+        0, Math.floor(Date.now() / 1000 - lastCycleEpoch)
+    );
+
+    const days = Math.floor(seconds / 86400);
+    seconds %= 86400;
+
+    const hours = Math.floor(seconds / 3600);
+    seconds %= 3600;
+
+    const minutes = Math.floor(seconds / 60);
+    seconds %= 60;
+
+    setText("last-cycle-elapsed",
+        (days ? `${days}d ` : "")
+        + `${hours}h ${minutes}m ${seconds}s`
+    );
+}
+
+async function refreshStatistics() {
+    try {
+        const result = await api("/live");
+        const sump = result.sump;
+
+        if (sump?.status !== "ok") {
+            throw new Error("Device counters unavailable");
+        }
+
+        const cycles = sump.data.pump_cycles;
+        const runtime = Number(
+            sump.data.pump_runtime_seconds
+        );
+
+        setText("lifetime-cycles", integerString(cycles));
+
+        setText("lifetime-hours",
+            number(runtime / 3600, 2)
+        );
+
+        setText("average-cycle",
+            Number(cycles) > 0
+                ? number(runtime / Number(cycles), 2)
+                : "--"
+        );
+
+        setText("pump-statistics-source",
+            "Live device counters"
+        );
+
+    } catch {
+        setText("lifetime-cycles", "--");
+        setText("lifetime-hours", "--");
+        setText("average-cycle", "--");
+        setText("pump-statistics-source",
+            "Device counters unavailable"
+        );
+    }
+
+    try {
+        const response = await fetch(
+            "/index.php?data=1",
+            {
+                cache: "no-store",
+                signal: AbortSignal.timeout(8000)
+            }
+        );
+
+        if (!response.ok) throw new Error("HTTP error");
+
+        const result = await response.json();
+        const cycle = result.last_cycle;
+
+        if (!cycle) throw new Error("No cycle data");
+
+        const epoch = Number(
+            cycle.epoch
+            ?? cycle.timestamp_epoch
+            ?? cycle.completed_epoch
+            ?? cycle.completion_epoch
+        );
+
+        const duration = cycle.duration_seconds
+            ?? cycle.duration_sec
+            ?? cycle.duration_s
+            ?? cycle.duration
+            ?? cycle.runtime_seconds;
+
+        const gallons = cycle.estimated_gallons
+            ?? cycle.gallons
+            ?? cycle.volume_gallons
+            ?? (duration != null
+                ? Number(duration) * 34 / 60
+                : null);
+
+        const timestamp = cycle.timestamp
+            ?? cycle.completed_at
+            ?? cycle.completion_time;
+
+        lastCycleEpoch = Number.isFinite(epoch)
+            && epoch > 0 ? epoch : null;
+
+        setText("last-cycle-time",
+            timestamp ?? (
+                lastCycleEpoch !== null
+                ? new Date(lastCycleEpoch * 1000)
+                    .toLocaleString("en-US", {
+                        timeZone: LOCAL_ZONE
+                    })
+                : "--"
+            )
+        );
+
+        setText("last-cycle-duration",
+            duration != null
+                ? `${number(duration, 2)} s`
+                : "--"
+        );
+
+        setText("last-cycle-gallons",
+            gallons != null
+                ? `${number(gallons, 2)} gal`
+                : "--"
+        );
+
+        updateCycleElapsed();
+
+        setText("last-cycle-status",
+            "Live pump cycle history"
+        );
+
+    } catch {
+        lastCycleEpoch = null;
+        setText("last-cycle-elapsed", "--");
+        setText("last-cycle-time", "--");
+        setText("last-cycle-duration", "--");
+        setText("last-cycle-gallons", "--");
+        setText("last-cycle-status",
+            "Last cycle data unavailable"
+        );
+    }
+}
+
+setInterval(updateCycleElapsed, 1000);
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgElement(tag, attributes, text) {
+    const element = document.createElementNS(SVG_NS, tag);
+
+    for (const [key, value] of Object.entries(attributes)) {
+        element.setAttribute(key, String(value));
+    }
+
+    if (text !== undefined) element.textContent = text;
+
+    return element;
+}
+
+function renderWaterChart(points, start, end) {
+    const container = $("water-chart");
+    container.replaceChildren();
+
+    const observed = points.filter(
+        p => p.selected_count > 0
+        && Number.isFinite(p.average_in)
+    );
+
+    if (!observed.length) {
+        container.textContent =
+            "No water observations available for this range.";
+        return;
+    }
+
+    const width = 1000;
+    const height = 250;
+    const left = 50;
+    const right = 20;
+    const top = 15;
+    const bottom = 35;
+
+    const maximum = Math.max(
+        21,
+        ...observed.map(p => p.max_in)
+    );
+
+    const x = epoch =>
+        left + (epoch - start) / (end - start)
+        * (width - left - right);
+
+    const y = value =>
+        height - bottom - value / maximum
+        * (height - top - bottom);
+
+    const svg = svgElement("svg", {
+        viewBox: `0 0 ${width} ${height}`,
+        role: "img",
+        "aria-label": "Historical water level chart"
+    });
+
+    for (const level of [0, 7, 14, 18, 21]) {
+        svg.append(svgElement("line", {
+            x1: left, x2: width - right,
+            y1: y(level), y2: y(level),
+            stroke: level === 18 ? "#f16e75"
+                : level === 14 ? "#efb34f"
+                : "#25354b",
+            "stroke-dasharray":
+                level === 14 || level === 18 ? "5 4" : "0"
+        }));
+
+        svg.append(svgElement("text", {
+            x: left - 8,
+            y: y(level) + 4,
+            "text-anchor": "end",
+            fill: "#91a4bb",
+            "font-size": 12
+        }, `${level}"`));
+    }
+
+    let line = "";
+    let previous = false;
+
+    for (const point of points) {
+        if (!point.selected_count
+            || !Number.isFinite(point.average_in)) {
+            previous = false;
+            continue;
+        }
+
+        const px = x(
+            (point.start_epoch + point.end_epoch) / 2
+        );
+
+        svg.append(svgElement("line", {
+            x1: px, x2: px,
+            y1: y(point.min_in),
+            y2: y(point.max_in),
+            stroke: "#4db6ed",
+            "stroke-opacity": .30
+        }));
+
+        line += `${previous ? "L" : "M"}`
+            + `${px} ${y(point.average_in)} `;
+
+        previous = true;
+    }
+
+    svg.append(svgElement("path", {
+        d: line,
+        fill: "none",
+        stroke: "#4db6ed",
+        "stroke-width": 1.7
+    }));
+
+    for (let i = 0; i <= 7; i++) {
+        const epoch = start + (end - start) * i / 7;
+
+        const label = new Date(epoch * 1000)
+            .toLocaleDateString("en-US", {
+                timeZone: LOCAL_ZONE,
+                month: "short",
+                day: "numeric"
+            });
+
+        svg.append(svgElement("text", {
+            x: x(epoch),
+            y: height - 10,
+            "text-anchor": "middle",
+            fill: "#91a4bb",
+            "font-size": 11
+        }, label));
+    }
+
+    container.append(svg);
+}
+
+async function refreshWaterHistory() {
+    const end = Math.floor(Date.now() / 1000);
+    const start = end - 7 * 86400;
+
+    try {
+        const result = await api("/water", {
+            start: new Date(start * 1000).toISOString()
+                .replace(".000", ""),
+            end: new Date(end * 1000).toISOString()
+                .replace(".000", ""),
+            resolution: "1h",
+            quality: "valid"
+        });
+
+        renderWaterChart(result.points, start, end);
+
+        const count = result.points.filter(
+            p => p.selected_count > 0
+        ).length;
+
+        setText("water-chart-status",
+            `${count} of ${result.points.length} `
+            + "buckets contain valid observations. "
+            + "Line: average; range: minimum and maximum."
+        );
+
+    } catch {
+        $("water-chart").replaceChildren();
+
+        setText("water-chart-status",
+            "Historical water data unavailable"
+        );
+    }
+}
+
+async function refreshForecast() {
+    const container = $("forecast-days");
+    container.replaceChildren();
+
+    try {
+        const result = await api("/weather/forecast");
+
+        if (result.status !== "ok") {
+            throw new Error("Forecast unavailable or stale");
+        }
+
+        const points = result.points ?? [];
+
+        // Display native forecast intervals.
+        // Do not invent precipitation allocations
+        // across calendar-day boundaries.
+        for (const point of points.slice(0, 4)) {
+            const item = document.createElement("div");
+            item.className = "forecast-item";
+
+            const label = document.createElement("div");
+            label.className = "muted";
+
+            label.textContent = new Date(
+                point.start_epoch * 1000
+            ).toLocaleString("en-US", {
+                timeZone: LOCAL_ZONE,
+                weekday: "short",
+                hour: "numeric",
+                minute: "2-digit"
+            });
+
+            const amount = document.createElement("strong");
+
+            amount.textContent =
+                point.precipitation_inches === null
+                ? "--"
+                : `${number(
+                    point.precipitation_inches, 2
+                )}"`;
+
+            const duration = document.createElement("div");
+            duration.className = "muted";
+
+            duration.textContent =
+                `${number(
+                    (point.end_epoch - point.start_epoch)
+                    / 3600, 0
+                )}-hour interval`;
+
+            item.append(label, amount, duration);
+            container.append(item);
+        }
+
+        setText("forecast-status",
+            "NWS liquid-equivalent precipitation · "
+            + `Forecast age ${number(result.age_hours)} hours`
+        );
+
+    } catch {
+        setText("forecast-status",
+            "Current precipitation forecast unavailable"
+        );
+    }
+}
+
+const titles = {
+    water: "Water Level",
+    pump: "Pump Activity",
+    environment: "Environment",
+    weather: "Weather",
+    events: "Events & Maintenance",
+    system: "System & Data",
+    settings: "Settings"
+};
+
+function navigate() {
+    const requested = location.hash.slice(1);
+    const page = Object.hasOwn(titles, requested)
+        ? requested : "overview";
+
+    $("overview").hidden = page !== "overview";
+    $("detail-page").hidden = page === "overview";
+
+    setText("detail-title", titles[page] ?? "");
+
+    for (const link of document.querySelectorAll(
+        ".navigation a"
+    )) {
+        link.classList.toggle(
+            "active",
+            link.getAttribute("href") === `#${page}`
+        );
+    }
+}
+
+function updateClock() {
+    setText("dashboard-clock",
+        new Date().toLocaleString("en-US", {
+            timeZone: LOCAL_ZONE,
+            dateStyle: "medium",
+            timeStyle: "medium"
+        })
+    );
+}
+
+window.addEventListener("hashchange", navigate);
+
+navigate();
+updateClock();
+
+refreshLive();
+refreshStatistics();
+refreshWaterHistory();
+refreshForecast();
+
+
+if (dashboardPreferences().liveRefresh === "disabled") {
+    setInterval(() => {
+        connection("warning", "Automatic live refresh paused");
+    }, 1000);
+}
+
+setInterval(updateClock, 1000);
+automaticRefresh(refreshLive, 2000);
+automaticRefresh(refreshStatistics, 10000);
+setInterval(refreshWaterHistory, 300000);
+setInterval(refreshForecast, 900000);

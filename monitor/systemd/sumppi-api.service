@@ -1,0 +1,19 @@
+[Unit]
+Description=SumpPi Dashboard REST API
+After=network.target
+
+[Service]
+Type=exec
+User=pi
+WorkingDirectory=/home/pi/source/sumpipi-dev
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m gunicorn --workers 2 --threads 2 --timeout 15 --bind 127.0.0.1:8081 monitor.api.dashboard:create_dashboard()
+Restart=on-failure
+RestartSec=5
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

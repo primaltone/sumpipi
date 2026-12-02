@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+    <title>SumpPi — Monitoring Dashboard</title>
+    <link rel="stylesheet" href="dashboard.css">
+    <script src="dashboard.js" defer></script>
+    <script src="analysis.js" defer></script>
+    <script src="system.js" defer></script>
+</head>
+<body>
+
+<header class="topbar">
+    <div class="brand">
+        <span class="brand-icon">&#9673;</span>
+        <div>
+            <h1>SumpPi</h1>
+            <span class="muted">Sump monitoring system</span>
+        </div>
+    </div>
+    <div class="connection">
+        <span id="connection-dot" class="status-dot"></span>
+        <span id="connection-status">Connecting</span>
+    </div>
+</header>
+
+<nav class="navigation" aria-label="Dashboard navigation">
+    <a href="#overview" class="active">Overview</a>
+    <a href="#water">Water Level</a>
+    <a href="#pump">Pump Activity</a>
+    <a href="#environment">Environment</a>
+    <a href="#weather">Weather</a>
+    <a href="#events">Events &amp; Maintenance</a>
+    <a href="#system">System &amp; Data</a>
+    <a href="#settings">Settings</a>
+</nav>
+
+<main>
+
+<section id="overview" class="page">
+    <div class="page-heading">
+        <div>
+            <h2>System Overview</h2>
+            <p class="muted">Live monitoring and historical trends</p>
+        </div>
+        <span id="dashboard-clock" class="muted"></span>
+    </div>
+
+    <div class="overview-grid">
+
+        <article class="panel water-panel">
+            <h3>WATER LEVEL</h3>
+
+            <div class="water-layout">
+                <div class="tank-container">
+                    <div class="tank">
+                        <div id="tank-water"></div>
+                        <div class="threshold critical"
+                             style="bottom:85.714%">
+                            <span>18"</span>
+                        </div>
+                        <div class="threshold high"
+                             style="bottom:66.667%">
+                            <span>14"</span>
+                        </div>
+                    </div>
+                    <div class="tank-bottom">0"</div>
+                </div>
+
+                <div class="water-reading">
+                    <div class="metric">
+                        <span id="water-height">--</span>
+                        <small>in</small>
+                    </div>
+                    <div id="water-status" class="muted">
+                        Awaiting data
+                    </div>
+                    <p class="muted">21-inch sump depth</p>
+                    <div class="legend">
+                        <span class="legend-high"></span>
+                        High water: 14"
+                    </div>
+                    <div class="legend">
+                        <span class="legend-critical"></span>
+                        Critical: 18"
+                    </div>
+                </div>
+            </div>
+
+            <div id="water-updated" class="panel-footer">
+                Awaiting live measurement
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>BASEMENT ENVIRONMENT</h3>
+
+            <div class="environment-grid">
+                <div>
+                    <div class="metric">
+                        <span id="temperature">--</span>
+                        <small>&deg;F</small>
+                    </div>
+                    <div class="muted">Temperature</div>
+                </div>
+                <div>
+                    <div class="metric">
+                        <span id="humidity">--</span>
+                        <small>%</small>
+                    </div>
+                    <div class="muted">Relative humidity</div>
+                </div>
+            </div>
+
+            <div id="environment-status" class="sensor-status">
+                Awaiting data
+            </div>
+
+            <div id="environment-updated" class="panel-footer">
+                Awaiting live measurement
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>PUMP STATISTICS</h3>
+
+            <div class="stat-list">
+                <div>
+                    <span>Lifetime cycles</span>
+                    <strong id="lifetime-cycles">--</strong>
+                </div>
+                <div>
+                    <span>Lifetime operating hours</span>
+                    <strong id="lifetime-hours">--</strong>
+                </div>
+                <div>
+                    <span>Seconds per pump cycle</span>
+                    <strong id="average-cycle">--</strong>
+                </div>
+            </div>
+
+            <div id="pump-statistics-source"
+                 class="panel-footer">
+                Awaiting reconstructed history
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>LAST PUMP CYCLE</h3>
+
+            <div id="last-cycle-elapsed" class="metric">--</div>
+            <div class="muted">Time since last cycle</div>
+
+            <div class="stat-list compact">
+                <div>
+                    <span>Completed</span>
+                    <strong id="last-cycle-time">--</strong>
+                </div>
+                <div>
+                    <span>Duration</span>
+                    <strong id="last-cycle-duration">--</strong>
+                </div>
+                <div>
+                    <span>Estimated discharge</span>
+                    <strong id="last-cycle-gallons">--</strong>
+                </div>
+            </div>
+
+            <div id="last-cycle-status" class="panel-footer">
+                Live cycle integration pending
+            </div>
+        </article>
+
+        <article class="panel wide">
+            <div class="panel-heading">
+                <div>
+                    <h3>WATER LEVEL HISTORY</h3>
+                    <p class="muted">Rolling seven days</p>
+                </div>
+                <a class="detail-link" href="#water">
+                    View details &rarr;
+                </a>
+            </div>
+
+            <div id="water-chart" class="chart"></div>
+            <div id="water-chart-status" class="panel-footer">
+                Loading historical observations
+            </div>
+        </article>
+
+        <article class="panel wide">
+            <div class="panel-heading">
+                <div>
+                    <h3>PRECIPITATION OUTLOOK</h3>
+                    <p class="muted">National Weather Service</p>
+                </div>
+                <a class="detail-link" href="#weather">
+                    View forecast &rarr;
+                </a>
+            </div>
+
+            <div id="forecast-days" class="forecast-grid"></div>
+
+            <div id="forecast-status" class="panel-footer">
+                Awaiting forecast
+            </div>
+        </article>
+
+    </div>
+</section>
+
+
+<section id="detail-page" class="page" hidden>
+
+    <div class="page-heading">
+        <div>
+            <h2 id="detail-title"></h2>
+            <p id="detail-description" class="muted"></p>
+        </div>
+        <a href="#overview">Return to overview</a>
+    </div>
+
+    <div id="analysis-content">
+
+        <article class="panel analysis-controls">
+
+            <div class="range-presets">
+                <button data-range="1h">1h</button>
+                <button data-range="6h">6h</button>
+                <button data-range="24h">24h</button>
+                <button data-range="7d">7d</button>
+                <button data-range="30d">30d</button>
+                <button data-range="1y">1y</button>
+                <button data-range="all">All history</button>
+            </div>
+
+            <div class="range-fields">
+
+                <label>
+                    Start
+                    <input id="analysis-start"
+                           type="datetime-local">
+                </label>
+
+                <label>
+                    End
+                    <input id="analysis-end"
+                           type="datetime-local">
+                </label>
+
+                <label id="resolution-control">
+                    Resolution
+                    <select id="analysis-resolution">
+                        <option value="auto">Automatic</option>
+                        <option value="raw">Raw observations</option>
+                        <option value="1s">1 second</option>
+                        <option value="5s">5 seconds</option>
+                        <option value="1m">1 minute</option>
+                        <option value="5m">5 minutes</option>
+                        <option value="15m">15 minutes</option>
+                        <option value="1h">Hourly</option>
+                        <option value="6h">6 hours</option>
+                        <option value="1d">Daily (UTC)</option>
+                        <option value="7d">7 days</option>
+                        <option value="30d">30 days</option>
+                    </select>
+                </label>
+
+                <label id="quality-control">
+                    Measurement quality
+                    <select id="analysis-quality">
+                        <option value="valid">Valid</option>
+                        <option value="suspect">Suspect</option>
+                        <option value="all">All</option>
+                    </select>
+                </label>
+
+                <button id="analysis-apply"
+                        class="primary-button">Apply</button>
+
+            </div>
+
+            <p class="muted analysis-note">
+                Date and time inputs use your browser's local
+                time zone. End times are exclusive.
+            </p>
+
+        </article>
+
+        <div id="analysis-summary" class="analysis-summary"></div>
+
+        <article class="panel analysis-panel">
+
+            <div class="panel-heading">
+                <h3 id="analysis-chart-title">HISTORICAL DATA</h3>
+
+                <div class="chart-actions">
+                    <button id="analysis-previous">Previous</button>
+                    <button id="analysis-next">Next</button>
+                    <button id="analysis-zoom-in">Zoom in</button>
+                    <button id="analysis-zoom-out">Zoom out</button>
+                    <button id="analysis-export">Export CSV</button>
+                </div>
+            </div>
+
+            <div id="analysis-charts"></div>
+
+            <div id="analysis-status"
+                 class="panel-footer"
+                 aria-live="polite">
+                Select a time range
+            </div>
+
+        </article>
+
+        <article id="weather-forecast-panel"
+                 class="panel analysis-panel" hidden>
+            <h3>NWS PRECIPITATION FORECAST</h3>
+            <div id="analysis-forecast"></div>
+            <div id="analysis-forecast-status"
+                 class="panel-footer"></div>
+        </article>
+
+    </div>
+
+
+<div id="settings-content" hidden>
+
+    <article class="panel analysis-panel">
+        <h3>DASHBOARD PREFERENCES</h3>
+
+        <div class="settings-row">
+            <div>
+                <strong>Default water history range</strong>
+                <p class="muted">
+                    Initial range when opening Water Level.
+                </p>
+            </div>
+
+            <select id="setting-water-range">
+                <option value="7d">7 days</option>
+                <option value="30d">30 days</option>
+            </select>
+        </div>
+
+        <div class="settings-row">
+            <div>
+                <strong>Default chart resolution</strong>
+                <p class="muted">
+                    Applied when opening historical detail pages.
+                </p>
+            </div>
+
+            <select id="setting-resolution">
+                <option value="auto">Automatic</option>
+                <option value="15m">15 minutes</option>
+                <option value="1h">Hourly</option>
+                <option value="1d">Daily (UTC)</option>
+            </select>
+        </div>
+
+        <div class="settings-row">
+            <div>
+                <strong>Automatic live refresh</strong>
+                <p class="muted">
+                    Pause browser polling without stopping
+                    sensor acquisition.
+                </p>
+            </div>
+
+            <select id="setting-live-refresh">
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Paused</option>
+            </select>
+        </div>
+
+        <div class="settings-actions">
+            <button id="settings-save"
+                    class="primary-button">
+                Save preferences
+            </button>
+
+            <button id="settings-reset">
+                Restore defaults
+            </button>
+        </div>
+
+        <div id="settings-status"
+             class="panel-footer"
+             aria-live="polite">
+            Preferences are stored in this browser.
+        </div>
+
+    </article>
+
+    <article class="panel">
+        <h3>MONITORING CONFIGURATION</h3>
+
+        <div class="stat-list compact">
+            <div>
+                <span>Sump depth</span>
+                <strong>21 in</strong>
+            </div>
+            <div>
+                <span>High-water threshold</span>
+                <strong>14 in</strong>
+            </div>
+            <div>
+                <span>Critical threshold</span>
+                <strong>18 in</strong>
+            </div>
+            <div>
+                <span>Nominal pump flow</span>
+                <strong>34 GPM</strong>
+            </div>
+            <div>
+                <span>Monitoring time zone</span>
+                <strong>America/New_York</strong>
+            </div>
+        </div>
+
+        <div class="panel-footer">
+            Current dashboard assumptions.
+            Monitoring configuration is not editable here.
+        </div>
+    </article>
+
+</div>
+
+<div id="system-content" hidden>
+
+    <div class="overview-grid">
+
+        <article class="panel">
+            <h3>API STATUS</h3>
+
+            <div id="system-api-status" class="metric">--</div>
+
+            <div id="system-api-time" class="panel-footer">
+                Awaiting health check
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>LIVE SENSOR STATUS</h3>
+
+            <div class="stat-list compact">
+                <div>
+                    <span>Water sensor</span>
+                    <strong id="system-water-status">--</strong>
+                </div>
+                <div>
+                    <span>Water measurement quality</span>
+                    <strong id="system-water-quality">--</strong>
+                </div>
+                <div>
+                    <span>Water sample age</span>
+                    <strong id="system-water-age">--</strong>
+                </div>
+                <div>
+                    <span>Environment sensor</span>
+                    <strong id="system-env-status">--</strong>
+                </div>
+                <div>
+                    <span>Environment sample age</span>
+                    <strong id="system-env-age">--</strong>
+                </div>
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>HISTORICAL RECONSTRUCTION</h3>
+
+            <div class="stat-list compact">
+                <div>
+                    <span>API reconstruction status</span>
+                    <strong id="system-recon-status">--</strong>
+                </div>
+                <div>
+                    <span>Algorithm version</span>
+                    <strong id="system-recon-version">--</strong>
+                </div>
+                <div>
+                    <span>Reconstruction run</span>
+                    <strong id="system-recon-id">--</strong>
+                </div>
+                <div>
+                    <span>Completed</span>
+                    <strong id="system-recon-time">--</strong>
+                </div>
+            </div>
+
+            <div class="panel-footer">
+                Currently configured historical database.
+                Not background task progress.
+            </div>
+        </article>
+
+        <article class="panel">
+            <h3>WEATHER DATA</h3>
+
+            <div class="stat-list compact">
+                <div>
+                    <span>Forecast status</span>
+                    <strong id="system-forecast-status">--</strong>
+                </div>
+                <div>
+                    <span>Forecast intervals</span>
+                    <strong id="system-forecast-points">--</strong>
+                </div>
+            </div>
+
+            <div class="panel-footer">
+                National Weather Service forecast API.
+            </div>
+        </article>
+
+        <article class="panel wide">
+            <h3>DATA QUALITY AND COVERAGE</h3>
+
+            <p class="muted">
+                Historical coverage, counter discontinuities,
+                environmental sensor errors and acquisition
+                diagnostics will be added after validation
+                of the complete historical database.
+            </p>
+        </article>
+
+    </div>
+
+    <div class="settings-actions">
+        <button id="system-refresh">Refresh status</button>
+        <span id="system-updated" class="muted"></span>
+    </div>
+
+</div>
+
+<article id="analysis-placeholder" class="panel" hidden>
+        <p class="muted">
+            This section will be enabled in a subsequent
+            development package.
+        </p>
+    </article>
+
+</section>
+
+
+</main>
+
+<footer class="site-footer">
+    SumpPi &middot; Development dashboard &middot;
+    Pump discharge estimates are based on nominal flow.
+</footer>
+
+</body>
+</html>

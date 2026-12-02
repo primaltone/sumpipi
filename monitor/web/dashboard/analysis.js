@@ -1,0 +1,941 @@
+"use strict";
+
+(() => {
+
+    const pages = {
+        water: {
+            description:
+                "Historical sump water measurements and thresholds",
+            endpoint: "/water",
+            title: "WATER LEVEL HISTORY"
+        },
+        pump: {
+            description:
+                "Reconstructed pump cycles and operating time",
+            endpoint: "/pump/activity",
+            title: "PUMP ACTIVITY"
+        },
+        environment: {
+            description:
+                "Historical basement temperature and humidity",
+            endpoint: "/environment",
+            title: "BASEMENT ENVIRONMENT"
+        },
+        weather: {
+            description:
+                "NOAA observations and National Weather Service forecasts",
+            endpoint: "/weather/history",
+            title: "HISTORICAL WEATHER"
+        }
+    };
+
+    const presets = {
+        "1h": 3600,
+        "6h": 21600,
+        "24h": 86400,
+        "7d": 604800,
+        "30d": 2592000,
+        "1y": 31536000
+    };
+
+    let activePage = null;
+    let lastResult = null;
+    let requestGeneration = 0;
+
+    const pageRanges = {};
+
+    function localInput(epoch) {
+        const date = new Date(epoch * 1000);
+
+        const shifted = new Date(
+            date.getTime()
+            - date.getTimezoneOffset() * 60000
+        );
+
+        return shifted.toISOString().slice(0, 16);
+    }
+
+    function inputEpoch(id) {
+        return Math.floor(
+            new Date($(id).value).getTime() / 1000
+        );
+    }
+
+    function iso(epoch) {
+        return new Date(epoch * 1000)
+            .toISOString().replace(".000", "");
+    }
+
+    function dateLabel(epoch) {
+        return new Date(epoch * 1000)
+            .toLocaleString("en-US", {
+                timeZone: LOCAL_ZONE,
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit"
+            });
+    }
+
+    function stationDate(epoch) {
+        const parts = new Intl.DateTimeFormat(
+            "en-US", {
+                timeZone: LOCAL_ZONE,
+                year: "numeric",
+                month: "2-digit",
+                day: "2-digit"
+            }
+        ).formatToParts(new Date(epoch * 1000));
+
+        const values = Object.fromEntries(
+            parts.map(p => [p.type, p.value])
+        );
+
+        return `${values.year}-${values.month}-${values.day}`;
+    }
+
+    function setRange(start, end) {
+        $("analysis-start").value = localInput(start);
+        $("analysis-end").value = localInput(end);
+    }
+
+    function selectPreset(name) {
+        const end = Math.floor(Date.now() / 60000) * 60;
+
+        const start = name === "all"
+            ? Date.parse("2017-12-18T00:00:00-05:00") / 1000
+            : end - presets[name];
+
+        setRange(start, end);
+
+        for (const button of document.querySelectorAll(
+            "[data-range]"
+        )) {
+            button.classList.toggle(
+                "selected",
+                button.dataset.range === name
+            );
+        }
+    }
+
+    function summaryCard(label, value) {
+        const card = document.createElement("div");
+        card.className = "panel";
+
+        const caption = document.createElement("div");
+        caption.className = "muted";
+        caption.textContent = label;
+
+        const metric = document.createElement("strong");
+        metric.textContent = value;
+
+        card.append(caption, metric);
+
+        $("analysis-summary").append(card);
+    }
+
+    function finite(value) {
+        return typeof value === "number"
+            && Number.isFinite(value);
+    }
+
+    function extrema(values, mode) {
+        const selected = values.filter(finite);
+
+        if (!selected.length) return null;
+
+        return mode === "min"
+            ? Math.min(...selected)
+            : Math.max(...selected);
+    }
+
+    function sum(values) {
+        return values.filter(finite)
+            .reduce((total, value) => total + value, 0);
+    }
+
+    function plot(title, unit, points, options = {}) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "analysis-plot";
+
+        const heading = document.createElement("h4");
+        heading.textContent = title;
+
+        const tooltip = document.createElement("div");
+        tooltip.className = "chart-tooltip";
+        tooltip.textContent = "Hover over a measurement for details";
+
+        wrapper.append(heading);
+
+        const valid = points.filter(
+            p => finite(p.value) && finite(p.x)
+        );
+
+        if (!valid.length) {
+            const message = document.createElement("p");
+            message.className = "muted";
+            message.textContent =
+                "No observations available for this range.";
+
+            wrapper.append(message);
+            $("analysis-charts").append(wrapper);
+            return;
+        }
+
+        const W = 1000;
+        const H = 290;
+        const L = 62;
+        const R = 22;
+        const T = 20;
+        const B = 42;
+
+        const xMin = options.start
+            ?? Math.min(...points.map(p => p.x));
+
+        const xMax = Math.max(
+            xMin + 1,
+            options.end
+            ?? Math.max(...points.map(p => p.x))
+        );
+
+        const values = valid.flatMap(p =>
+            [p.value, p.min, p.max].filter(finite)
+        );
+
+        const yMin = options.minimum
+            ?? Math.min(...values);
+
+        const yMax = Math.max(
+            yMin + 0.1,
+            options.maximum ?? -Infinity,
+            ...values
+        );
+
+        const x = value =>
+            L + (value - xMin) / (xMax - xMin)
+            * (W - L - R);
+
+        const y = value =>
+            H - B - (value - yMin) / (yMax - yMin)
+            * (H - T - B);
+
+        const svg = svgElement("svg", {
+            viewBox: `0 0 ${W} ${H}`,
+            role: "img",
+            "aria-label": title
+        });
+
+        for (let i = 0; i <= 4; i++) {
+            const level = yMin + (yMax - yMin) * i / 4;
+
+            svg.append(svgElement("line", {
+                x1: L, x2: W - R,
+                y1: y(level), y2: y(level),
+                stroke: "#25354b"
+            }));
+
+            svg.append(svgElement("text", {
+                x: L - 9,
+                y: y(level) + 4,
+                fill: "#91a4bb",
+                "font-size": 11,
+                "text-anchor": "end"
+            }, `${number(level, 1)} ${unit}`));
+        }
+
+        for (const threshold of options.thresholds ?? []) {
+            svg.append(svgElement("line", {
+                x1: L, x2: W - R,
+                y1: y(threshold.value),
+                y2: y(threshold.value),
+                stroke: threshold.color,
+                "stroke-dasharray": "6 4"
+            }));
+        }
+
+        let line = "";
+        let previous = false;
+
+        for (const p of points) {
+
+            if (!finite(p.value)) {
+                previous = false;
+                continue;
+            }
+
+            const px = x(p.x);
+
+            if (finite(p.min) && finite(p.max)) {
+                svg.append(svgElement("line", {
+                    x1: px, x2: px,
+                    y1: y(p.min), y2: y(p.max),
+                    stroke: options.color ?? "#4db6ed",
+                    "stroke-opacity": .35
+                }));
+            }
+
+            if (options.bars) {
+                const width = Math.max(
+                    1,
+                    Math.min(
+                        35,
+                        (W - L - R) / points.length * .75
+                    )
+                );
+
+                svg.append(svgElement("rect", {
+                    x: px - width / 2,
+                    y: y(p.value),
+                    width,
+                    height: Math.max(
+                        1, y(yMin) - y(p.value)
+                    ),
+                    fill: options.color ?? "#4db6ed",
+                    opacity: .85
+                }));
+
+            } else {
+                line += `${previous ? "L" : "M"}`
+                    + `${px} ${y(p.value)} `;
+
+                previous = true;
+            }
+        }
+
+        if (!options.bars) {
+            svg.append(svgElement("path", {
+                d: line,
+                fill: "none",
+                stroke: options.color ?? "#4db6ed",
+                "stroke-width": 1.7
+            }));
+        }
+
+        for (let i = 0; i <= 5; i++) {
+            const epoch =
+                xMin + (xMax - xMin) * i / 5;
+
+            svg.append(svgElement("text", {
+                x: x(epoch),
+                y: H - 12,
+                fill: "#91a4bb",
+                "font-size": 11,
+                "text-anchor": "middle"
+            }, options.dateOnly
+                ? new Date(epoch * 1000)
+                    .toISOString().slice(0, 10)
+                : dateLabel(epoch)
+            ));
+        }
+
+        const cursor = svgElement("line", {
+            x1: L, x2: L,
+            y1: T, y2: H - B,
+            stroke: "#91a4bb",
+            "stroke-dasharray": "3 3",
+            visibility: "hidden"
+        });
+
+        svg.append(cursor);
+
+        svg.addEventListener("pointermove", event => {
+            const matrix = svg.getScreenCTM();
+
+            if (!matrix) return;
+
+            const position = new DOMPoint(
+                event.clientX,
+                event.clientY
+            ).matrixTransform(matrix.inverse());
+
+            const epoch = xMin
+                + (position.x - L) / (W - L - R)
+                * (xMax - xMin);
+
+            const nearest = points.reduce(
+                (best, p) =>
+                    Math.abs(p.x - epoch)
+                    < Math.abs(best.x - epoch)
+                    ? p : best,
+                points[0]
+            );
+
+            const px = x(nearest.x);
+
+            cursor.setAttribute("x1", px);
+            cursor.setAttribute("x2", px);
+            cursor.setAttribute("visibility", "visible");
+
+            const label = options.dateOnly
+                ? new Date(nearest.x * 1000)
+                    .toISOString().slice(0, 10)
+                : dateLabel(nearest.x);
+
+            tooltip.textContent =
+                `${label} · ${title}: `
+                + (finite(nearest.value)
+                    ? `${number(nearest.value, 2)} ${unit}`
+                    : "Missing")
+                + (finite(nearest.min)
+                    ? ` · Min ${number(nearest.min, 2)}`
+                    : "")
+                + (finite(nearest.max)
+                    ? ` · Max ${number(nearest.max, 2)}`
+                    : "");
+        });
+
+        svg.addEventListener("pointerleave", () => {
+            cursor.setAttribute("visibility", "hidden");
+        });
+
+        wrapper.append(svg, tooltip);
+        $("analysis-charts").append(wrapper);
+    }
+
+    function pointEpoch(point) {
+        return point.timestamp_utc
+            ?? point.completion_epoch
+            ?? (
+                (point.start_epoch + point.end_epoch) / 2
+            );
+    }
+
+    function renderWaterAnalysis(result) {
+        const raw = result.resolution === "raw";
+
+        const points = result.points.map(p => ({
+            x: pointEpoch(p),
+            value: raw ? p.water_height_in : p.average_in,
+            min: raw ? p.water_height_in : p.min_in,
+            max: raw ? p.water_height_in : p.max_in,
+            count: raw ? 1 : p.selected_count
+        }));
+
+        const count = sum(points.map(p => p.count));
+
+        const total = sum(points.map(
+            p => finite(p.value) ? p.value * p.count : 0
+        ));
+
+        summaryCard("Minimum",
+            number(extrema(points.map(p => p.min), "min"), 2)
+            + " in");
+
+        summaryCard("Maximum",
+            number(extrema(points.map(p => p.max), "max"), 2)
+            + " in");
+
+        summaryCard("Sample-weighted average",
+            count ? number(total / count, 2) + " in" : "--");
+
+        summaryCard("Selected observations", number(count, 0));
+
+        plot("Water level", "in", points, {
+            start: result.start_epoch,
+            end: result.end_epoch,
+            minimum: Math.min(
+                0,
+                extrema(points.map(p => p.min), "min") ?? 0
+            ),
+            maximum: 21,
+            thresholds: [
+                {value: 14, color: "#efb34f"},
+                {value: 18, color: "#f16e75"}
+            ]
+        });
+    }
+
+    function renderPumpAnalysis(result) {
+        const points = result.points;
+
+        summaryCard("Accepted cycles",
+            number(sum(points.map(p => p.cycle_count)), 0));
+
+        summaryCard("Operating hours",
+            number(sum(points.map(p => p.runtime_ms))
+                / 3600000, 2));
+
+        summaryCard("Estimated discharge",
+            number(sum(points.map(p => p.estimated_gallons)), 1)
+            + " gal");
+
+        summaryCard("Reconstruction", result.status);
+
+        const metric = field => points.map(p => ({
+            x: pointEpoch(p),
+
+            // Empty buckets with unknown coverage are
+            // not confirmed zero-activity intervals.
+            value: p.coverage_status === "unknown"
+                && p.activity_records === 0
+                ? null : p[field]
+        }));
+
+        const options = {
+            start: result.start_epoch,
+            end: result.end_epoch,
+            minimum: 0,
+            bars: true
+        };
+
+        plot("Pump cycles", "cycles",
+            metric("cycle_count"), options);
+
+        plot("Operating time", "s",
+            metric("runtime_seconds"), {
+                ...options,
+                color: "#4dd4a0"
+            });
+
+        plot("Estimated discharge", "gal",
+            metric("estimated_gallons"), {
+                ...options,
+                color: "#efb34f"
+            });
+    }
+
+    function renderEnvironmentAnalysis(result) {
+        const raw = result.resolution === "raw";
+
+        for (const [field, label, unit, color] of [
+            ["temperature_f", "Temperature", "°F", "#efb34f"],
+            ["humidity_pct", "Relative humidity", "%", "#4db6ed"]
+        ]) {
+
+            const points = result.points.map(p => ({
+                x: pointEpoch(p),
+                value: raw ? p[field] : p[field]?.average,
+                min: raw ? p[field] : p[field]?.min,
+                max: raw ? p[field] : p[field]?.max
+            }));
+
+            summaryCard(`${label} minimum`,
+                number(extrema(points.map(p => p.min), "min"), 1)
+                + ` ${unit}`);
+
+            summaryCard(`${label} maximum`,
+                number(extrema(points.map(p => p.max), "max"), 1)
+                + ` ${unit}`);
+
+            plot(label, unit, points, {
+                start: result.start_epoch,
+                end: result.end_epoch,
+                color
+            });
+        }
+    }
+
+    function renderWeatherAnalysis(result) {
+        const points = result.points.map(p => ({
+            ...p,
+            x: Date.parse(p.observation_date + "T12:00:00Z") / 1000
+        }));
+
+        const precipitation = points.filter(
+            p => finite(p.precipitation_inches)
+        );
+
+        summaryCard("Recorded precipitation",
+            precipitation.length
+                ? number(sum(precipitation.map(
+                    p => p.precipitation_inches
+                )), 2) + " in"
+                : "--");
+
+        summaryCard("Observed days", result.observed_days);
+        summaryCard("Missing days", result.missing_days);
+        summaryCard("Days with precipitation data",
+            precipitation.length);
+
+        plot("Daily precipitation", "in",
+            points.map(p => ({
+                x: p.x,
+                value: p.precipitation_inches
+            })), {
+                minimum: 0,
+                bars: true,
+                dateOnly: true
+            });
+
+        plot("Outdoor minimum temperature", "°F",
+            points.map(p => ({
+                x: p.x,
+                value: p.temperature_min_f
+            })), {
+                dateOnly: true
+            });
+
+        plot("Outdoor maximum temperature", "°F",
+            points.map(p => ({
+                x: p.x,
+                value: p.temperature_max_f
+            })), {
+                color: "#efb34f",
+                dateOnly: true
+            });
+    }
+
+    async function loadForecast(generation) {
+        const container = $("analysis-forecast");
+
+        container.replaceChildren();
+
+        try {
+            const result = await api("/weather/forecast");
+
+            if (generation !== requestGeneration) return;
+
+            const table = document.createElement("table");
+            table.className = "forecast-table";
+
+            const header = document.createElement("tr");
+
+            for (const label of [
+                "Start (Eastern)",
+                "End (Eastern)",
+                "Precipitation"
+            ]) {
+                const th = document.createElement("th");
+                th.textContent = label;
+                header.append(th);
+            }
+
+            table.append(header);
+
+            for (const point of result.points ?? []) {
+                const row = document.createElement("tr");
+
+                for (const value of [
+                    dateLabel(point.start_epoch),
+                    dateLabel(point.end_epoch),
+                    finite(point.precipitation_inches)
+                        ? number(point.precipitation_inches, 2)
+                            + " in"
+                        : "Unavailable"
+                ]) {
+                    const cell = document.createElement("td");
+                    cell.textContent = value;
+                    row.append(cell);
+                }
+
+                table.append(row);
+            }
+
+            container.append(table);
+
+            setText("analysis-forecast-status",
+                `Forecast status: ${result.status} · `
+                + `Age: ${number(result.age_hours, 1)} hours · `
+                + "Native liquid-equivalent intervals"
+            );
+
+        } catch {
+            if (generation !== requestGeneration) return;
+
+            setText("analysis-forecast-status",
+                "Forecast unavailable"
+            );
+        }
+    }
+
+    async function loadAnalysis() {
+        if (!pages[activePage]) return;
+
+        const page = activePage;
+        const generation = ++requestGeneration;
+
+        const start = inputEpoch("analysis-start");
+        const end = inputEpoch("analysis-end");
+
+        lastResult = null;
+
+        $("analysis-export").disabled = true;
+        $("analysis-summary").replaceChildren();
+        $("analysis-charts").replaceChildren();
+
+        if (!finite(start) || !finite(end) || end <= start) {
+            setText("analysis-status",
+                "Select a valid start and end time.");
+            return;
+        }
+
+        pageRanges[page] = {
+            start,
+            end,
+            resolution: $("analysis-resolution").value,
+            quality: $("analysis-quality").value
+        };
+
+        setText("analysis-status", "Loading observations...");
+
+        let parameters;
+
+        if (page === "weather") {
+            parameters = {
+                start: stationDate(start),
+                end: stationDate(end)
+            };
+
+            if (parameters.start === parameters.end) {
+                setText("analysis-status",
+                    "Daily weather requires a range of at least "
+                    + "one station calendar day.");
+                return;
+            }
+
+        } else {
+            parameters = {
+                start: iso(start),
+                end: iso(end),
+                resolution: $("analysis-resolution").value,
+                max_points: 1000
+            };
+
+            if (page === "water") {
+                parameters.quality = $("analysis-quality").value;
+            }
+        }
+
+        try {
+            const result = await api(
+                pages[page].endpoint,
+                parameters
+            );
+
+            if (generation !== requestGeneration) return;
+
+            lastResult = result;
+
+            if (result.status === "unavailable") {
+                setText("analysis-status",
+                    "Historical data unavailable.");
+                return;
+            }
+
+            const renderers = {
+                water: renderWaterAnalysis,
+                pump: renderPumpAnalysis,
+                environment: renderEnvironmentAnalysis,
+                weather: renderWeatherAnalysis
+            };
+
+            renderers[page](result);
+
+            const count = result.points.length;
+
+            let note = `${count} returned points`;
+
+            if (result.resolution) {
+                note += ` · Resolution: ${result.resolution}`;
+            }
+
+            if (page === "pump") {
+                note += " · Activity assigned to recorded "
+                    + "completion time. Coverage not evaluated.";
+            }
+
+            if (page === "weather") {
+                note += " · Station-reported dates; "
+                    + "end date exclusive.";
+            }
+
+            if (page === "water" || page === "environment") {
+                note += " · Aggregates are sample-weighted.";
+            }
+
+            setText("analysis-status", note);
+
+            $("analysis-export").disabled = count === 0;
+
+        } catch (error) {
+            if (generation !== requestGeneration) return;
+
+            setText("analysis-status",
+                `Query unavailable (${error.message}). `
+                + "Try a shorter range or coarser resolution."
+            );
+        }
+
+        if (page === "weather"
+            && generation === requestGeneration) {
+            loadForecast(generation);
+        }
+    }
+
+    function exportCSV() {
+        if (!lastResult?.points?.length) return;
+
+        function flatten(object, prefix = "") {
+            const output = {};
+
+            for (const [key, value] of Object.entries(object)) {
+                const name = prefix ? `${prefix}.${key}` : key;
+
+                if (value !== null
+                    && typeof value === "object"
+                    && !Array.isArray(value)) {
+                    Object.assign(output, flatten(value, name));
+                } else {
+                    output[name] = value;
+                }
+            }
+
+            return output;
+        }
+
+        const rows = lastResult.points.map(flattenRow =>
+            flatten(flattenRow)
+        );
+
+        const columns = [...new Set(
+            rows.flatMap(row => Object.keys(row))
+        )];
+
+        function escapeCSV(value) {
+            let text = value == null ? "" : String(value);
+
+            // Prevent spreadsheet formula interpretation
+            // of arbitrary textual fields.
+            if (typeof value === "string"
+                && /^[=+\-@\t\r]/.test(text)) {
+                text = "'" + text;
+            }
+
+            return '"' + text.replaceAll('"', '""') + '"';
+        }
+
+        const csv = [
+            columns.map(escapeCSV).join(","),
+            ...rows.map(row =>
+                columns.map(key =>
+                    escapeCSV(row[key])
+                ).join(",")
+            )
+        ].join("\r\n");
+
+        const url = URL.createObjectURL(
+            new Blob([csv], {
+                type: "text/csv;charset=utf-8"
+            })
+        );
+
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.download = `sumppi-${activePage}-${Date.now()}.csv`;
+
+        link.click();
+
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function adjustRange(action) {
+        const start = inputEpoch("analysis-start");
+        const end = inputEpoch("analysis-end");
+        const duration = end - start;
+
+        if (!finite(duration) || duration <= 0) return;
+
+        if (action === "previous") {
+            setRange(start - duration, start);
+        }
+
+        if (action === "next") {
+            setRange(end, end + duration);
+        }
+
+        if (action === "in") {
+            if (duration <= 120) return;
+
+            setRange(
+                start + duration / 4,
+                end - duration / 4
+            );
+        }
+
+        if (action === "out") {
+            setRange(
+                start - duration / 2,
+                end + duration / 2
+            );
+        }
+
+        loadAnalysis();
+    }
+
+    function openPage() {
+        const page = location.hash.slice(1);
+
+        activePage = page;
+        requestGeneration++;
+
+        const supported = Object.hasOwn(pages, page);
+
+        $("analysis-content").hidden = !supported;
+        $("analysis-placeholder").hidden = supported;
+
+        if (!supported) return;
+
+        setText("detail-description", pages[page].description);
+        setText("analysis-chart-title", pages[page].title);
+
+        $("quality-control").hidden = page !== "water";
+
+        $("resolution-control").hidden = page === "weather";
+
+        $("weather-forecast-panel").hidden = page !== "weather";
+
+        const saved = pageRanges[page];
+
+        if (saved) {
+            setRange(saved.start, saved.end);
+
+            $("analysis-resolution").value = saved.resolution;
+            $("analysis-quality").value = saved.quality;
+
+        } else {
+            const preferences = dashboardPreferences();
+
+            selectPreset(
+                page === "water"
+                    && preferences.waterRange === "30d"
+                    ? "30d" : "7d"
+            );
+
+            $("analysis-resolution").value =
+                ["auto", "15m", "1h", "1d"]
+                    .includes(preferences.resolution)
+                    ? preferences.resolution : "auto";
+            $("analysis-quality").value = "valid";
+        }
+
+        loadAnalysis();
+    }
+
+    for (const button of document.querySelectorAll(
+        "[data-range]"
+    )) {
+        button.addEventListener("click", () => {
+            selectPreset(button.dataset.range);
+            loadAnalysis();
+        });
+    }
+
+    $("analysis-apply").addEventListener("click", loadAnalysis);
+
+    $("analysis-export").addEventListener("click", exportCSV);
+
+    for (const [id, action] of [
+        ["analysis-previous", "previous"],
+        ["analysis-next", "next"],
+        ["analysis-zoom-in", "in"],
+        ["analysis-zoom-out", "out"]
+    ]) {
+        $(id).addEventListener("click", () => adjustRange(action));
+    }
+
+    window.addEventListener("hashchange", openPage);
+
+    openPage();
+
+})();
