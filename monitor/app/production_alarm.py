@@ -14,7 +14,7 @@ from .live_data import read_live_data, DEFAULT_LIVE_DIR
 from .alarm_engine import AlarmEngine, AlarmState, load_config
 from .sensor_quality import SensorQualityEngine, load_quality_config
 from .dry_run import SampleTracker
-from . import incidents
+from . import incidents, reminder_silence
 
 from monitor.notifications.ntfy import notify, NotificationError
 
@@ -83,6 +83,7 @@ def initialize(path):
     """)
 
     incidents.initialize(db)
+    reminder_silence.initialize(db)
     db.commit()
     os.chmod(path, 0o640)
 
@@ -185,6 +186,8 @@ class Monitor:
                 ),
             )
 
+            reminder_silence.reconcile(self.db)
+
             for event in events:
                 priority = PRIORITIES.get(event, "high")
 
@@ -250,6 +253,21 @@ class Monitor:
                     event,
                     incident_mapping,
                 )
+
+                suppressed = reminder_silence.suppress(
+                    self.db,
+                    cursor.lastrowid,
+                    event,
+                    priority,
+                    incident_mapping,
+                )
+
+                if suppressed:
+                    print(
+                        f"Notification {cursor.lastrowid} "
+                        "suppressed by owner reminder silence",
+                        flush=True,
+                    )
 
                 print(
                     f"{now} ALARM {event}: {message}",
@@ -374,6 +392,11 @@ def deliver(database, stopping):
                 FROM alarm_events
                 WHERE delivered_at IS NULL
                   AND next_attempt <= ?
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM alarm_suppressed_events s
+                      WHERE s.event_id=alarm_events.id
+                  )
                 ORDER BY
                     CASE priority
                         WHEN 'urgent' THEN 0

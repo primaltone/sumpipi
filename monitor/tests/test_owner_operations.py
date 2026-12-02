@@ -246,7 +246,7 @@ class OwnerOperationTests(unittest.TestCase):
             self.post("acknowledge").status_code, 401
         )
 
-    def test_silencing_not_enabled(self):
+    def test_silencing_permission(self):
         self.login()
 
         response = self.client.get(
@@ -262,9 +262,51 @@ class OwnerOperationTests(unittest.TestCase):
         self.assertTrue(
             permissions["add_incident_notes"]
         )
-        self.assertFalse(
+        self.assertTrue(
             permissions["silence_reminders"]
         )
+
+
+    def test_guest_cannot_silence(self):
+        response = self.post(
+            "silence", {"minutes": 15}
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_owner_can_silence_and_resume(self):
+        self.login()
+
+        response = self.post(
+            "silence", {"minutes": 30}
+        )
+        self.assertEqual(response.status_code, 200)
+
+        response = self.post("resume")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["changed"])
+
+        self.assertEqual(self.audit_count(), 2)
+
+    def test_silence_requires_csrf(self):
+        self.login()
+
+        response = self.post(
+            "silence", {"minutes": 15}, csrf=False
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_critical_cannot_be_silenced(self):
+        self.login()
+
+        self.monitor.alarm.state = AlarmState.CRITICAL
+        self.monitor.save(("critical_water",))
+
+        response = self.post(
+            "silence", {"minutes": 15}
+        )
+
+        self.assertEqual(response.status_code, 400)
 
 
 if __name__ == "__main__":

@@ -324,7 +324,7 @@ def status():
         "permissions": {
             "view_dashboard": True,
             "acknowledge_incidents": owner,
-            "silence_reminders": False,
+            "silence_reminders": owner,
             "add_incident_notes": owner,
             "change_operational_settings": False,
         },

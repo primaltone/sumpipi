@@ -204,3 +204,110 @@ def get_notes(incident_id):
             "incident_storage_unavailable",
             "Incident storage unavailable.", 503
         )
+
+
+from monitor.app import reminder_silence
+
+
+@blueprint.post("/incidents/<int:incident_id>/silence")
+@require_owner
+def silence(incident_id):
+    payload = request.get_json(silent=True)
+
+    if not isinstance(payload, dict):
+        return error(
+            "invalid_request", "JSON request required.", 400
+        )
+
+    minutes = payload.get("minutes")
+
+    try:
+        with closing(connect()) as db:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+
+                expires = reminder_silence.start(
+                    db, incident_id, minutes
+                )
+
+        return jsonify({
+            "schema_version": 1,
+            "status": "ok",
+            "incident_id": incident_id,
+            "expires_at_epoch": expires,
+        })
+
+    except LookupError:
+        return error(
+            "incident_not_found", "Incident not found.", 404
+        )
+
+    except ValueError as exc:
+        return error("silence_rejected", str(exc), 400)
+
+    except (sqlite3.Error, OSError):
+        return error(
+            "incident_storage_unavailable",
+            "Incident storage unavailable.", 503
+        )
+
+
+@blueprint.post("/incidents/<int:incident_id>/resume")
+@require_owner
+def resume(incident_id):
+    try:
+        with closing(connect()) as db:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+
+                changed = reminder_silence.cancel(
+                    db, incident_id
+                )
+
+        return jsonify({
+            "schema_version": 1,
+            "status": "ok",
+            "changed": changed,
+        })
+
+    except (sqlite3.Error, OSError):
+        return error(
+            "incident_storage_unavailable",
+            "Incident storage unavailable.", 503
+        )
+
+
+@blueprint.get("/incidents/<int:incident_id>/silence")
+@require_owner
+def silence_status(incident_id):
+    import time
+
+    try:
+        with closing(connect()) as db:
+            row = db.execute("""
+                SELECT s.expires_at
+                FROM alarm_incident_silences s
+                JOIN alarm_incidents i
+                  ON i.id=s.incident_id
+                WHERE s.incident_id=?
+                  AND s.started_at <= ?
+                  AND s.expires_at > ?
+                  AND i.recovered_at IS NULL
+                  AND i.current_severity='high'
+            """, (
+                incident_id, time.time(), time.time()
+            )).fetchone()
+
+        return jsonify({
+            "schema_version": 1,
+            "status": "ok",
+            "expires_at_epoch": (
+                row["expires_at"] if row else None
+            ),
+        })
+
+    except (sqlite3.Error, OSError):
+        return error(
+            "incident_storage_unavailable",
+            "Incident storage unavailable.", 503
+        )

@@ -258,3 +258,49 @@ def incident_history():
             "incidents": [],
             "counts": None,
         })
+
+
+@blueprint.get("/suppressed-events")
+def suppressed_events():
+    try:
+        with closing(connect()) as db:
+            exists = db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table'
+                  AND name='alarm_suppressed_events'
+            """).fetchone()
+
+            if not exists:
+                return jsonify({
+                    "schema_version": 1,
+                    "status": "not_initialized",
+                    "events": [],
+                })
+
+            rows = db.execute("""
+                SELECT
+                    s.event_id,
+                    s.incident_id,
+                    s.suppressed_at,
+                    s.reason,
+                    e.event,
+                    e.timestamp,
+                    e.priority
+                FROM alarm_suppressed_events s
+                JOIN alarm_events e ON e.id=s.event_id
+                ORDER BY s.event_id DESC
+                LIMIT 100
+            """).fetchall()
+
+            return jsonify({
+                "schema_version": 1,
+                "status": "ok",
+                "events": [dict(row) for row in rows],
+            })
+
+    except (sqlite3.Error, OSError):
+        return jsonify({
+            "schema_version": 1,
+            "status": "unavailable",
+            "events": [],
+        }), 503
