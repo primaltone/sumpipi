@@ -540,70 +540,9 @@ async function refreshWaterHistory() {
     }
 }
 
+
 async function refreshForecast() {
-    const container = $("forecast-days");
-    container.replaceChildren();
-
-    try {
-        const result = await api("/weather/forecast");
-
-        if (result.status !== "ok") {
-            throw new Error("Forecast unavailable or stale");
-        }
-
-        const points = result.points ?? [];
-
-        // Display native forecast intervals.
-        // Do not invent precipitation allocations
-        // across calendar-day boundaries.
-        for (const point of points.slice(0, 4)) {
-            const item = document.createElement("div");
-            item.className = "forecast-item";
-
-            const label = document.createElement("div");
-            label.className = "muted";
-
-            label.textContent = new Date(
-                point.start_epoch * 1000
-            ).toLocaleString("en-US", {
-                timeZone: LOCAL_ZONE,
-                weekday: "short",
-                hour: "numeric",
-                minute: "2-digit"
-            });
-
-            const amount = document.createElement("strong");
-
-            amount.textContent =
-                point.precipitation_inches === null
-                ? "--"
-                : `${number(
-                    point.precipitation_inches, 2
-                )}"`;
-
-            const duration = document.createElement("div");
-            duration.className = "muted";
-
-            duration.textContent =
-                `${number(
-                    (point.end_epoch - point.start_epoch)
-                    / 3600, 0
-                )}-hour interval`;
-
-            item.append(label, amount, duration);
-            container.append(item);
-        }
-
-        setText("forecast-status",
-            "NWS liquid-equivalent precipitation · "
-            + `Forecast age ${number(result.age_hours)} hours`
-        );
-
-    } catch {
-        setText("forecast-status",
-            "Current precipitation forecast unavailable"
-        );
-    }
+    await precipitationForecast.refresh("overview");
 }
 
 const titles = {

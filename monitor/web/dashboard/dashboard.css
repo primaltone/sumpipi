@@ -516,3 +516,69 @@ button.primary-button {
         flex-direction: column;
     }
 }
+
+/* Shared graphical precipitation forecast */
+
+.forecast-graph {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+}
+
+.forecast-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.forecast-controls button {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.forecast-controls button.selected {
+    border-color: #60a5fa;
+    color: #60a5fa;
+    background: rgba(96, 165, 250, .08);
+}
+
+.forecast-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.forecast-metric strong {
+    display: block;
+    margin-top: 6px;
+    font-size: 24px;
+    color: #60a5fa;
+}
+
+.forecast-graph svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.forecast-tooltip {
+    min-height: 30px;
+    font-size: 12px;
+}
+
+.forecast-coverage,
+.forecast-peak {
+    font-size: 12px;
+}
+
+.forecast-graph > button {
+    align-self: flex-start;
+}
+
+@media (max-width: 600px) {
+    .forecast-metric strong {
+        font-size: 20px;
+    }
+}

@@ -575,74 +575,23 @@
             });
     }
 
-    async function loadForecast(generation) {
-        const container = $("analysis-forecast");
 
-        container.replaceChildren();
+async function loadForecast(generation) {
+    if (generation !== requestGeneration) return;
 
-        try {
-            const result = await api("/weather/forecast");
+    await precipitationForecast.refresh("detail");
+}
 
-            if (generation !== requestGeneration) return;
-
-            const table = document.createElement("table");
-            table.className = "forecast-table";
-
-            const header = document.createElement("tr");
-
-            for (const label of [
-                "Start (Eastern)",
-                "End (Eastern)",
-                "Precipitation"
-            ]) {
-                const th = document.createElement("th");
-                th.textContent = label;
-                header.append(th);
-            }
-
-            table.append(header);
-
-            for (const point of result.points ?? []) {
-                const row = document.createElement("tr");
-
-                for (const value of [
-                    dateLabel(point.start_epoch),
-                    dateLabel(point.end_epoch),
-                    finite(point.precipitation_inches)
-                        ? number(point.precipitation_inches, 2)
-                            + " in"
-                        : "Unavailable"
-                ]) {
-                    const cell = document.createElement("td");
-                    cell.textContent = value;
-                    row.append(cell);
-                }
-
-                table.append(row);
-            }
-
-            container.append(table);
-
-            setText("analysis-forecast-status",
-                `Forecast status: ${result.status} · `
-                + `Age: ${number(result.age_hours, 1)} hours · `
-                + "Native liquid-equivalent intervals"
-            );
-
-        } catch {
-            if (generation !== requestGeneration) return;
-
-            setText("analysis-forecast-status",
-                "Forecast unavailable"
-            );
-        }
-    }
-
-    async function loadAnalysis() {
+async function loadAnalysis() {
         if (!pages[activePage]) return;
 
         const page = activePage;
         const generation = ++requestGeneration;
+
+        if (page === "weather") {
+            loadForecast(generation);
+        }
+
 
         const start = inputEpoch("analysis-start");
         const end = inputEpoch("analysis-end");
@@ -756,10 +705,6 @@
             );
         }
 
-        if (page === "weather"
-            && generation === requestGeneration) {
-            loadForecast(generation);
-        }
     }
 
     function exportCSV() {
