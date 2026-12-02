@@ -40,7 +40,7 @@
         }
 
         return date.toLocaleString("en-US", {
-            timeZone: "America/New_York"
+            timeZone: LOCAL_ZONE
         });
     }
 
@@ -203,6 +203,7 @@
         if (loading || !panel) return;
 
         if (!force) {
+            if (location.hash !== "#events") return;
             if (!panel.getClientRects().length) return;
 
             if (Date.now() - lastRefresh < 15000) {
@@ -297,9 +298,15 @@
         content = element("div");
 
         panel.append(status, content);
-        anchor.before(panel);
+        anchor.prepend(panel);
 
         refresh();
+
+        window.addEventListener("hashchange", () => {
+            if (location.hash === "#events") {
+                refresh(true);
+            }
+        });
 
         setInterval(refresh, 5000);
     }
