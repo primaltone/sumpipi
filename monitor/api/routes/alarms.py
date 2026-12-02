@@ -35,6 +35,14 @@ def connect():
     return db
 
 
+def suppression_available(db):
+    return db.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type='table'
+          AND name='alarm_suppressed_events'
+    """).fetchone() is not None
+
+
 @blueprint.get("/status")
 def status():
 
@@ -69,15 +77,26 @@ def status():
                 )
             ).total_seconds()
 
+            pending_sql = """
+                SELECT COUNT(*) FROM alarm_events
+                WHERE delivered_at IS NULL
+            """
+
+            if suppression_available(db):
+                pending_sql += """
+                    AND NOT EXISTS (
+                        SELECT 1 FROM alarm_suppressed_events s
+                        WHERE s.event_id=alarm_events.id
+                    )
+                """
+
             result.update({
                 "state": state,
                 "updated_at": row["updated_at"],
                 "age_seconds": age,
-                "pending_notifications": db.execute("""
-                    SELECT COUNT(*)
-                    FROM alarm_events
-                    WHERE delivered_at IS NULL
-                """).fetchone()[0],
+                "pending_notifications": db.execute(
+                    pending_sql
+                ).fetchone()[0],
                 "active_alarms": (
                     int(state["water_alarm"] != "normal")
                     + int(state["sensor_fault"])
@@ -142,19 +161,43 @@ def events():
     try:
         with closing(connect()) as db:
 
-            rows = db.execute("""
+            suppressed = (
+                """(
+                    SELECT s.suppressed_at
+                    FROM alarm_suppressed_events s
+                    WHERE s.event_id=alarm_events.id
+                )"""
+                if suppression_available(db)
+                else "NULL"
+            )
+
+            rows = db.execute(f"""
                 SELECT id, timestamp, event, priority,
-                       message, delivered_at, attempts
+                       message, delivered_at, attempts,
+                       {suppressed} AS suppressed_at
                 FROM alarm_events
                 WHERE (? OR event != 'notification_test')
                 ORDER BY id DESC
                 LIMIT ?
             """, (include_tests, limit)).fetchall()
 
+            records = []
+
+            for row in rows:
+                record = dict(row)
+
+                record["delivery_status"] = (
+                    "suppressed" if row["suppressed_at"]
+                    else "delivered" if row["delivered_at"]
+                    else "pending"
+                )
+
+                records.append(record)
+
             return jsonify({
                 "schema_version": 1,
                 "status": "ok",
-                "events": [dict(row) for row in rows],
+                "events": records,
                 "limit": limit,
                 "include_tests": include_tests
             })

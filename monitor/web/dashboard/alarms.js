@@ -197,7 +197,10 @@
                     create("p", event.message),
                     create(
                         "div",
-                        event.delivered_at
+                        event.delivery_status === "suppressed"
+                            ? "Reminder suppressed: "
+                                + date(event.suppressed_at)
+                            : event.delivered_at
                             ? "Server accepted: "
                                 + date(event.delivered_at)
                             : "Notification pending",
@@ -229,7 +232,8 @@
 
         const fields = [
             "id", "timestamp", "event", "priority",
-            "message", "delivered_at", "attempts"
+            "message", "delivered_at", "attempts",
+            "delivery_status", "suppressed_at"
         ];
 
         function quote(value) {

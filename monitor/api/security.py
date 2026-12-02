@@ -139,7 +139,10 @@ def install(app, config_path=CONFIG_PATH,
 
     @app.after_request
     def protect_auth_response(response):
-        if request.path.startswith("/api/v1/auth/"):
+        if request.path.startswith((
+            "/api/v1/auth/",
+            "/api/v1/owner/",
+        )):
             response.headers["Cache-Control"] = "no-store"
         return response
 

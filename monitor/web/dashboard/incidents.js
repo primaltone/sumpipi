@@ -195,6 +195,8 @@
                 ));
             }
 
+            window.SumpPiOwner?.attach(item, row);
+
             content.append(item);
         }
     }
@@ -299,6 +301,12 @@
 
         panel.append(status, content);
         anchor.prepend(panel);
+
+        window.SumpPiOwner?.initialize();
+
+        window.addEventListener(
+            "sumppi-owner-changed", render
+        );
 
         refresh();
 

@@ -12,8 +12,51 @@
     <script src="analysis.js?v=sum003a2" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=web010a" defer></script>
-    <script src="alarms.js?v=alm002a" defer></script>
-    <script src="incidents.js?v=2" defer></script>
+    <script src="alarms.js?v=alm003d1c" defer></script>
+    <script src="owner.js?v=alm003d1c"></script>
+<script src="incidents.js?v=alm003d1c" defer></script>
+<style>
+.owner-dialog {
+    color: inherit;
+    background: #20242b;
+    color: #e5e7eb;
+    border: 1px solid #626975;
+    border-radius: 10px;
+    padding: 20px;
+    width: min(520px, 85vw);
+    max-height: 80vh;
+    overflow: auto;
+}
+.owner-dialog::backdrop {
+    background: rgba(0,0,0,.65);
+}
+.owner-dialog input,
+.owner-dialog textarea,
+.owner-dialog select {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 6px 0;
+    padding: 8px;
+    color: inherit;
+    background: #15191f;
+    border: 1px solid #626975;
+    border-radius: 5px;
+}
+.owner-dialog button {
+    margin: 5px 5px 5px 0;
+}
+.owner-dialog p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.owner-dialog article {
+    border-top: 1px solid #626975;
+    padding: 8px 0;
+}
+.owner-incident-control {
+    margin-top: 10px;
+}
+</style>
 </head>
 <body>
 
