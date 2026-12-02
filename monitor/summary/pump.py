@@ -33,6 +33,16 @@ ON activity (
     time_quality,
     completion_epoch
 );
+
+CREATE INDEX idx_activity_range_covering
+ON activity (
+    run_id,
+    status,
+    time_quality,
+    completion_epoch,
+    cycle_count,
+    runtime_ms
+);
 """
 
 
