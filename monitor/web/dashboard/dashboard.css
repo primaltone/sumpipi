@@ -779,3 +779,76 @@ button[data-correlation-days].selected {
     color: #60a5fa;
     background: rgba(96, 165, 250, 0.12);
 }
+
+
+/* ALM-003C.2 incident history */
+
+.incident-panel {
+    margin: 18px 0;
+    padding-bottom: 18px;
+    border-bottom: 1px solid #334155;
+}
+
+.incident-grid {
+    display: grid;
+    grid-template-columns:
+        repeat(auto-fit, minmax(145px, 1fr));
+    gap: 14px;
+}
+
+.incident-counts {
+    margin: 16px 0;
+}
+
+.incident-counts .incident-field {
+    background: rgba(148, 163, 184, 0.08);
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 12px;
+}
+
+.incident-counts strong {
+    font-size: 1.6rem;
+}
+
+.incident-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.incident-field span {
+    color: #94a3b8;
+    font-size: 0.82rem;
+}
+
+.incident-entry {
+    border-top: 1px solid #334155;
+    padding: 16px 0;
+}
+
+.incident-heading {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.incident-state {
+    color: #94a3b8;
+}
+
+.incident-entry[data-severity="critical"] .incident-state {
+    color: #f87171;
+}
+
+.incident-entry[data-severity="high"] .incident-state {
+    color: #efb34f;
+}
+
+.incident-entry[data-severity="recovered"] .incident-state {
+    color: #4ade80;
+}
