@@ -15,6 +15,10 @@ from flask import (
 )
 
 from monitor.api.errors import APIError
+from monitor.weather.classification import (
+    historical_type,
+    forecast_type,
+)
 
 
 blueprint = Blueprint("weather", __name__)
@@ -219,6 +223,24 @@ def weather_history():
                         if celsius is not None else None
                     )
 
+            point["snowfall_inches"] = (
+                point["snowfall_mm"] / 25.4
+                if point.get("snowfall_mm") is not None
+                else None
+            )
+
+            point["snow_depth_inches"] = (
+                point["snow_depth_mm"] / 25.4
+                if point.get("snow_depth_mm") is not None
+                else None
+            )
+
+            point["precipitation_type"] = historical_type(
+                point.get("precipitation_mm"),
+                point.get("snowfall_mm"),
+                point.get("precipitation_trace", False),
+            )
+
             points.append(point)
 
         return jsonify({
@@ -297,6 +319,72 @@ def weather_forecast():
                 503,
             )
 
+        native = [
+            dict(row)
+            for row in db.execute("""
+                SELECT variable, native_unit,
+                       start_epoch, end_epoch,
+                       numeric_value, raw_value_json
+                FROM forecast_intervals
+                WHERE forecast_run_id = ?
+                  AND variable IN (
+                      'weather',
+                      'snowfallAmount',
+                      'iceAccumulation',
+                      'temperature'
+                  )
+                  AND end_epoch > ?
+                ORDER BY variable, start_epoch
+            """, (run["id"], int(now)))
+        ]
+
+        weather = [
+            row for row in native
+            if row["variable"] == "weather"
+        ]
+
+        for point in points:
+            point["precipitation_type"] = forecast_type(
+                point, weather
+            )
+
+        additional = {}
+
+        for variable in (
+            "snowfallAmount",
+            "iceAccumulation",
+            "temperature",
+        ):
+            intervals = []
+
+            for row in native:
+                if row["variable"] != variable:
+                    continue
+
+                value = row["numeric_value"]
+                unit = row["native_unit"]
+
+                if value is not None:
+                    if unit == "wmoUnit:mm":
+                        value /= 25.4
+                    elif unit == "wmoUnit:degC":
+                        value = value * 1.8 + 32
+                    else:
+                        value = None
+
+                intervals.append({
+                    "start_epoch": row["start_epoch"],
+                    "end_epoch": row["end_epoch"],
+                    "value": value,
+                    "unit": (
+                        "F" if variable == "temperature"
+                        else "in"
+                    ),
+                    "native_unit": unit,
+                })
+
+            additional[variable] = intervals
+
         stale = (
             age_hours > 12
             or age_hours < -5 / 60
@@ -313,6 +401,8 @@ def weather_forecast():
                 run["last_retrieved_at_utc"],
             "age_hours": age_hours,
             "precipitation_type": "liquid_equivalent",
+            "classification_method": "nws_weather_overlap",
+            "native_forecast_series": additional,
             "point_count": len(points),
             "points": points,
         })
