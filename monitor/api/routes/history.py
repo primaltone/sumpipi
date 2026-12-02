@@ -1,0 +1,363 @@
+"""Environmental and reconstructed pump history."""
+
+from flask import (
+    Blueprint,
+    current_app,
+    jsonify,
+    request,
+)
+
+from monitor.api.errors import APIError
+from monitor.api.validation import parse_historical_request
+
+from monitor.queries.database import (
+    query_connection,
+    fetch_bounded,
+    QueryTimeoutError,
+    QueryDatabaseError,
+    QueryLimitError,
+)
+
+from monitor.queries.environment import query_environment
+
+
+blueprint = Blueprint("history", __name__)
+
+
+def database_error(exc):
+    if isinstance(exc, QueryLimitError):
+        return APIError(
+            "result_limit",
+            "Select a shorter range or coarser resolution.",
+            422,
+        )
+
+    if isinstance(exc, QueryTimeoutError):
+        return APIError(
+            "query_timeout",
+            "Historical query exceeded its deadline.",
+            503,
+        )
+
+    current_app.logger.exception(
+        "Historical database query failed."
+    )
+
+    return APIError(
+        "database_unavailable",
+        "Historical data is temporarily unavailable.",
+        503,
+    )
+
+
+def historical_options():
+    if "quality" in request.args:
+        raise APIError(
+            "invalid_parameter",
+            "Quality filtering is not supported here.",
+            400,
+        )
+
+    return parse_historical_request(request.args)
+
+
+@blueprint.get("/api/v1/environment")
+def environment():
+    options = historical_options()
+
+    try:
+        points = query_environment(
+            current_app.config["HISTORICAL_DATABASE"],
+            options,
+            current_app.config["QUERY_TIMEOUT_SECONDS"],
+        )
+
+    except (
+        QueryLimitError,
+        QueryTimeoutError,
+        QueryDatabaseError,
+    ) as exc:
+        raise database_error(exc) from None
+
+    return jsonify({
+        "schema_version": 1,
+        "sensor": "environment",
+        "start_epoch": options.time_range.start_epoch,
+        "end_epoch": options.time_range.end_epoch,
+        "resolution": options.resolution,
+        "bucket_seconds": options.bucket_seconds,
+        "average_method": (
+            None if options.resolution == "raw"
+            else "sample_weighted"
+        ),
+        "point_count": len(points),
+        "points": points,
+    })
+
+
+@blueprint.get("/api/v1/pump/activity")
+def pump_activity():
+    options = historical_options()
+
+    start = options.time_range.start_epoch
+    end = options.time_range.end_epoch
+
+    try:
+        with query_connection(
+            current_app.config["HISTORICAL_DATABASE"],
+            current_app.config["QUERY_TIMEOUT_SECONDS"],
+        ) as db:
+
+            db.execute("BEGIN")
+
+            run = db.execute("""
+                SELECT id, status, algorithm_version,
+                       completed_at
+                FROM reconstruction_runs
+                WHERE status IN ('complete', 'partial')
+                ORDER BY id DESC
+                LIMIT 1
+            """).fetchone()
+
+            if run is None:
+                return jsonify({
+                    "schema_version": 1,
+                    "status": "unavailable",
+                    "reason": "no_completed_reconstruction",
+                    "point_count": 0,
+                    "points": [],
+                })
+
+            parameters = (run["id"], start, end)
+
+            where = """
+                FROM v_pump_activity
+                WHERE run_id = ?
+                  AND status = 'accepted'
+                  AND time_quality = 'resolved'
+                  AND recorded_completion_utc >= ?
+                  AND recorded_completion_utc < ?
+            """
+
+            if options.resolution == "raw":
+                rows = fetch_bounded(
+                    db,
+                    """
+                    SELECT id, recorded_completion_utc,
+                           cycle_count, runtime_ms,
+                           flags_json
+                    """ + where + """
+                    ORDER BY recorded_completion_utc, id
+                    LIMIT ?
+                    """,
+                    parameters + (
+                        options.max_points + 1,
+                    ),
+                    max_rows=options.max_points,
+                )
+
+                points = [
+                    {
+                        "activity_id": row["id"],
+                        "completion_epoch":
+                            row["recorded_completion_utc"],
+                        "cycle_count": row["cycle_count"],
+                        "runtime_ms": row["runtime_ms"],
+                        "flags_json": row["flags_json"],
+                    }
+                    for row in rows
+                ]
+
+            else:
+                seconds = options.bucket_seconds
+                first = start // seconds * seconds
+
+                count = (
+                    (end - 1) // seconds
+                    - start // seconds + 1
+                )
+
+                points = [
+                    {
+                        "start_epoch": max(
+                            start, first + i * seconds
+                        ),
+                        "end_epoch": min(
+                            end, first + (i + 1) * seconds
+                        ),
+                        "cycle_count": 0,
+                        "runtime_ms": 0,
+                        "activity_records": 0,
+                        "coverage_status": "unknown",
+                    }
+                    for i in range(count)
+                ]
+
+                cursor = db.execute(
+                    """
+                    SELECT recorded_completion_utc,
+                           cycle_count, runtime_ms
+                    """ + where,
+                    parameters,
+                )
+
+                try:
+                    for row in cursor:
+                        index = (
+                            row["recorded_completion_utc"]
+                            - first
+                        ) // seconds
+
+                        point = points[index]
+
+                        point["cycle_count"] += row[
+                            "cycle_count"
+                        ]
+
+                        point["runtime_ms"] += row[
+                            "runtime_ms"
+                        ]
+
+                        point["activity_records"] += 1
+                finally:
+                    cursor.close()
+
+            for point in points:
+                point["runtime_seconds"] = (
+                    point["runtime_ms"] / 1000
+                )
+
+                point["estimated_gallons"] = (
+                    point["runtime_ms"]
+                    * current_app.config["PUMP_NOMINAL_GPM"]
+                    / 60000
+                )
+
+            return jsonify({
+                "schema_version": 1,
+                "status": run["status"],
+                "reconstruction_run_id": run["id"],
+                "algorithm_version":
+                    run["algorithm_version"],
+                "start_epoch": start,
+                "end_epoch": end,
+                "resolution": options.resolution,
+                "bucket_seconds": options.bucket_seconds,
+                "allocation_method":
+                    "recorded_completion",
+                "activity_status": "accepted",
+                "nominal_flow_gpm":
+                    current_app.config["PUMP_NOMINAL_GPM"],
+                "volume_method":
+                    "estimated_from_runtime",
+                "point_count": len(points),
+                "points": points,
+            })
+
+    except (
+        QueryLimitError,
+        QueryTimeoutError,
+        QueryDatabaseError,
+    ) as exc:
+        raise database_error(exc) from None
+
+
+@blueprint.get("/api/v1/pump/statistics")
+def pump_statistics():
+    if request.args:
+        raise APIError(
+            "invalid_parameter",
+            "Unexpected statistics parameter.",
+            400,
+        )
+
+    try:
+        with query_connection(
+            current_app.config["HISTORICAL_DATABASE"],
+            current_app.config["QUERY_TIMEOUT_SECONDS"],
+        ) as db:
+
+            db.execute("BEGIN")
+
+            run = db.execute("""
+                SELECT id, status, algorithm_version,
+                       completed_at
+                FROM reconstruction_runs
+                WHERE status IN ('complete', 'partial')
+                ORDER BY id DESC
+                LIMIT 1
+            """).fetchone()
+
+            if run is None:
+                return jsonify({
+                    "schema_version": 1,
+                    "status": "unavailable",
+                    "reason": "no_completed_reconstruction",
+                    "statistics": None,
+                })
+
+            rows = db.execute("""
+                SELECT status,
+                       COUNT(*) AS activity_records,
+                       COALESCE(SUM(cycle_count), 0) AS cycles,
+                       COALESCE(SUM(runtime_ms), 0) AS runtime_ms
+                FROM v_pump_activity
+                WHERE run_id = ?
+                GROUP BY status
+            """, (run["id"],)).fetchall()
+
+            totals = {
+                row["status"]: dict(row)
+                for row in rows
+            }
+
+            empty = {
+                "activity_records": 0,
+                "cycles": 0,
+                "runtime_ms": 0,
+            }
+
+            accepted = totals.get("accepted", empty)
+            provisional = totals.get("provisional", empty)
+
+            cycles = accepted["cycles"]
+            runtime = accepted["runtime_ms"]
+
+            flow = current_app.config["PUMP_NOMINAL_GPM"]
+
+            return jsonify({
+                "schema_version": 1,
+                "status": run["status"],
+                "reconstruction_run_id": run["id"],
+                "algorithm_version": run["algorithm_version"],
+                "completed_at": run["completed_at"],
+                "counter_scope": "reconstructed_history",
+                "nominal_flow_gpm": flow,
+                "volume_method": "estimated_from_runtime",
+                "statistics": {
+                    "lifetime_cycles": str(cycles),
+                    "lifetime_runtime_ms": str(runtime),
+                    "lifetime_operating_hours":
+                        runtime / 3600000,
+                    "average_cycle_seconds": (
+                        runtime / cycles / 1000
+                        if cycles else None
+                    ),
+                    "estimated_gallons":
+                        runtime * flow / 60000,
+                    "activity_records":
+                        accepted["activity_records"],
+                },
+                "provisional": {
+                    "cycles": str(provisional["cycles"]),
+                    "runtime_ms": str(provisional["runtime_ms"]),
+                },
+                "coverage_status": "not_evaluated",
+            })
+
+    except (
+        QueryLimitError,
+        QueryTimeoutError,
+        QueryDatabaseError,
+    ) as exc:
+        raise database_error(exc) from None
