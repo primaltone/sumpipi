@@ -21,6 +21,9 @@ from monitor.queries.database import (
 from monitor.queries.environment import query_environment
 
 
+from monitor.summary.pump_reader import query_projection
+
+
 blueprint = Blueprint("history", __name__)
 
 
@@ -128,116 +131,131 @@ def pump_activity():
                     "points": [],
                 })
 
-            parameters = (run["id"], start, end)
+            points = query_projection(
+                current_app.config["HISTORICAL_DATABASE"],
+                current_app.config.get("PUMP_DATABASE"),
+                run,
+                options,
+                current_app.config["QUERY_TIMEOUT_SECONDS"],
+            )
 
-            # Short ranges benefit from starting with the
-            # indexed water observation timestamps.
-            if end - start <= 7 * 86400:
-                where = """
-                    FROM water_samples AS w
-                    INDEXED BY idx_water_utc_time
-                    CROSS JOIN pump_activity AS a
-                    INDEXED BY idx_activity_sample_run_status
-                    ON a.current_sample_id = w.id
-                """
-            else:
-                where = """
-                    FROM pump_activity AS a
-                    JOIN water_samples AS w
-                    ON w.id = a.current_sample_id
-                """
+            data_source = (
+                "pump_projection"
+                if points is not None
+                else "historical_database"
+            )
 
-            where += """
-                WHERE a.run_id = ?
-                  AND a.status = 'accepted'
-                  AND w.time_quality = 'resolved'
-                  AND w.timestamp_utc >= ?
-                  AND w.timestamp_utc < ?
-            """
+            if points is None:
+                parameters = (run["id"], start, end)
 
-            if options.resolution == "raw":
-                rows = fetch_bounded(
-                    db,
+                # Short ranges benefit from starting with the
+                # indexed water observation timestamps.
+                if end - start <= 7 * 86400:
+                    where = """
+                        FROM water_samples AS w
+                        INDEXED BY idx_water_utc_time
+                        CROSS JOIN pump_activity AS a
+                        INDEXED BY idx_activity_sample_run_status
+                        ON a.current_sample_id = w.id
                     """
-                    SELECT a.id,
-                           w.timestamp_utc AS recorded_completion_utc,
-                           a.cycle_count, a.runtime_ms,
-                           a.flags_json
-                    """ + where + """
-                    ORDER BY w.timestamp_utc, a.id
-                    LIMIT ?
-                    """,
-                    parameters + (
-                        options.max_points + 1,
-                    ),
-                    max_rows=options.max_points,
-                )
-
-                points = [
-                    {
-                        "activity_id": row["id"],
-                        "completion_epoch":
-                            row["recorded_completion_utc"],
-                        "cycle_count": row["cycle_count"],
-                        "runtime_ms": row["runtime_ms"],
-                        "flags_json": row["flags_json"],
-                    }
-                    for row in rows
-                ]
-
-            else:
-                seconds = options.bucket_seconds
-                first = start // seconds * seconds
-
-                count = (
-                    (end - 1) // seconds
-                    - start // seconds + 1
-                )
-
-                points = [
-                    {
-                        "start_epoch": max(
-                            start, first + i * seconds
-                        ),
-                        "end_epoch": min(
-                            end, first + (i + 1) * seconds
-                        ),
-                        "cycle_count": 0,
-                        "runtime_ms": 0,
-                        "activity_records": 0,
-                        "coverage_status": "unknown",
-                    }
-                    for i in range(count)
-                ]
-
-                cursor = db.execute(
+                else:
+                    where = """
+                        FROM pump_activity AS a
+                        JOIN water_samples AS w
+                        ON w.id = a.current_sample_id
                     """
-                    SELECT w.timestamp_utc AS recorded_completion_utc,
-                           a.cycle_count, a.runtime_ms
-                    """ + where,
-                    parameters,
-                )
 
-                try:
-                    for row in cursor:
-                        index = (
-                            row["recorded_completion_utc"]
-                            - first
-                        ) // seconds
+                where += """
+                    WHERE a.run_id = ?
+                      AND a.status = 'accepted'
+                      AND w.time_quality = 'resolved'
+                      AND w.timestamp_utc >= ?
+                      AND w.timestamp_utc < ?
+                """
 
-                        point = points[index]
+                if options.resolution == "raw":
+                    rows = fetch_bounded(
+                        db,
+                        """
+                        SELECT a.id,
+                               w.timestamp_utc AS recorded_completion_utc,
+                               a.cycle_count, a.runtime_ms,
+                               a.flags_json
+                        """ + where + """
+                        ORDER BY w.timestamp_utc, a.id
+                        LIMIT ?
+                        """,
+                        parameters + (
+                            options.max_points + 1,
+                        ),
+                        max_rows=options.max_points,
+                    )
 
-                        point["cycle_count"] += row[
-                            "cycle_count"
-                        ]
+                    points = [
+                        {
+                            "activity_id": row["id"],
+                            "completion_epoch":
+                                row["recorded_completion_utc"],
+                            "cycle_count": row["cycle_count"],
+                            "runtime_ms": row["runtime_ms"],
+                            "flags_json": row["flags_json"],
+                        }
+                        for row in rows
+                    ]
 
-                        point["runtime_ms"] += row[
-                            "runtime_ms"
-                        ]
+                else:
+                    seconds = options.bucket_seconds
+                    first = start // seconds * seconds
 
-                        point["activity_records"] += 1
-                finally:
-                    cursor.close()
+                    count = (
+                        (end - 1) // seconds
+                        - start // seconds + 1
+                    )
+
+                    points = [
+                        {
+                            "start_epoch": max(
+                                start, first + i * seconds
+                            ),
+                            "end_epoch": min(
+                                end, first + (i + 1) * seconds
+                            ),
+                            "cycle_count": 0,
+                            "runtime_ms": 0,
+                            "activity_records": 0,
+                            "coverage_status": "unknown",
+                        }
+                        for i in range(count)
+                    ]
+
+                    cursor = db.execute(
+                        """
+                        SELECT w.timestamp_utc AS recorded_completion_utc,
+                               a.cycle_count, a.runtime_ms
+                        """ + where,
+                        parameters,
+                    )
+
+                    try:
+                        for row in cursor:
+                            index = (
+                                row["recorded_completion_utc"]
+                                - first
+                            ) // seconds
+
+                            point = points[index]
+
+                            point["cycle_count"] += row[
+                                "cycle_count"
+                            ]
+
+                            point["runtime_ms"] += row[
+                                "runtime_ms"
+                            ]
+
+                            point["activity_records"] += 1
+                    finally:
+                        cursor.close()
 
             for point in points:
                 point["runtime_seconds"] = (
@@ -260,6 +278,7 @@ def pump_activity():
                 "end_epoch": end,
                 "resolution": options.resolution,
                 "bucket_seconds": options.bucket_seconds,
+                "data_source": data_source,
                 "allocation_method":
                     "recorded_completion",
                 "activity_status": "accepted",
