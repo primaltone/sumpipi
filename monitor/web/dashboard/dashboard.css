@@ -764,3 +764,18 @@ button.primary-button {
 #alarm-events-content[hidden] {
     display: none !important;
 }
+
+
+/* WEB-010A navigation states */
+
+button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    filter: grayscale(0.8);
+}
+
+button[data-correlation-days].selected {
+    border-color: #60a5fa;
+    color: #60a5fa;
+    background: rgba(96, 165, 250, 0.12);
+}

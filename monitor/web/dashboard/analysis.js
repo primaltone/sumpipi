@@ -43,6 +43,48 @@
     let requestGeneration = 0;
 
     const pageRanges = {};
+    let selectedPreset = "7d";
+
+    function latestEnd() {
+        return Math.floor(Date.now() / 60000) * 60;
+    }
+
+    function updateNavigation() {
+        const start = inputEpoch("analysis-start");
+        const end = inputEpoch("analysis-end");
+        const duration = end - start;
+
+        const enabled =
+            Object.hasOwn(presets, selectedPreset)
+            && finite(duration)
+            && duration > 0;
+
+        $("analysis-previous").disabled = !enabled;
+
+        $("analysis-next").disabled =
+            !enabled || end >= latestEnd();
+
+        $("analysis-latest").disabled =
+            !enabled || end >= latestEnd();
+
+        for (const button of document.querySelectorAll(
+            "[data-range]"
+        )) {
+            button.classList.toggle(
+                "selected",
+                button.dataset.range === selectedPreset
+            );
+        }
+
+        setText(
+            "analysis-range-mode",
+            selectedPreset === "custom"
+                ? "Custom range"
+                : selectedPreset === "all"
+                    ? "All history"
+                    : `Range: ${selectedPreset}`
+        );
+    }
 
     function localInput(epoch) {
         const date = new Date(epoch * 1000);
@@ -100,22 +142,15 @@
     }
 
     function selectPreset(name) {
-        const end = Math.floor(Date.now() / 60000) * 60;
+        selectedPreset = name;
+        const end = latestEnd();
 
         const start = name === "all"
             ? Date.parse("2017-12-18T00:00:00-05:00") / 1000
             : end - presets[name];
 
         setRange(start, end);
-
-        for (const button of document.querySelectorAll(
-            "[data-range]"
-        )) {
-            button.classList.toggle(
-                "selected",
-                button.dataset.range === name
-            );
-        }
+        updateNavigation();
     }
 
     function summaryCard(label, value) {
@@ -649,9 +684,12 @@ async function loadAnalysis() {
             return;
         }
 
+        updateNavigation();
+
         pageRanges[page] = {
             start,
             end,
+            preset: selectedPreset,
             resolution: $("analysis-resolution").value,
             quality: $("analysis-quality").value
         };
@@ -822,16 +860,32 @@ async function loadAnalysis() {
 
         if (!finite(duration) || duration <= 0) return;
 
-        if (action === "previous") {
-            setRange(start - duration, start);
-        }
+        if (action === "previous"
+            || action === "next") {
 
-        if (action === "next") {
-            setRange(end, end + duration);
+            if (!Object.hasOwn(
+                presets, selectedPreset
+            )) return;
+
+            const step = presets[selectedPreset];
+
+            if (action === "previous") {
+                setRange(start - step, start);
+            } else {
+                if (end >= latestEnd()) return;
+
+                const target = Math.min(
+                    end + step, latestEnd()
+                );
+
+                setRange(target - step, target);
+            }
         }
 
         if (action === "in") {
             if (duration <= 120) return;
+
+            selectedPreset = "custom";
 
             setRange(
                 start + duration / 4,
@@ -840,6 +894,8 @@ async function loadAnalysis() {
         }
 
         if (action === "out") {
+            selectedPreset = "custom";
+
             setRange(
                 start - duration / 2,
                 end + duration / 2
@@ -874,6 +930,7 @@ async function loadAnalysis() {
         const saved = pageRanges[page];
 
         if (saved) {
+            selectedPreset = saved.preset ?? "custom";
             setRange(saved.start, saved.end);
 
             $("analysis-resolution").value = saved.resolution;
@@ -885,6 +942,7 @@ async function loadAnalysis() {
             selectPreset(
                 page === "water"
                     && preferences.waterRange === "30d"
+                    || page === "weather"
                     ? "30d" : "7d"
             );
 
@@ -906,6 +964,24 @@ async function loadAnalysis() {
             loadAnalysis();
         });
     }
+
+    for (const id of [
+        "analysis-start", "analysis-end"
+    ]) {
+        $(id).addEventListener("input", () => {
+            selectedPreset = "custom";
+            updateNavigation();
+        });
+    }
+
+    $("analysis-latest").addEventListener("click", () => {
+        if (!Object.hasOwn(
+            presets, selectedPreset
+        )) return;
+
+        selectPreset(selectedPreset);
+        loadAnalysis();
+    });
 
     $("analysis-apply").addEventListener("click", loadAnalysis);
 

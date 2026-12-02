@@ -5,13 +5,13 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
     <title>SumpPi — Monitoring Dashboard</title>
-    <link rel="stylesheet" href="dashboard.css?v=alm002a">
+    <link rel="stylesheet" href="dashboard.css?v=web010a">
     <script src="precipitation.js?v=wx005c" defer></script>
     <script src="forecast.js?v=wx005c" defer></script>
     <script src="dashboard.js?v=wx005c" defer></script>
-    <script src="analysis.js?v=wx005c" defer></script>
+    <script src="analysis.js?v=web010a" defer></script>
     <script src="system.js?v=wx005c" defer></script>
-    <script src="correlation.js?v=wx005c" defer></script>
+    <script src="correlation.js?v=web010a" defer></script>
     <script src="alarms.js?v=alm002a" defer></script>
 </head>
 <body>
@@ -315,8 +315,10 @@
     <article class="panel analysis-panel">
 
         <div class="forecast-controls">
-            <button data-correlation-adjust="previous">Previous</button>
-            <button data-correlation-adjust="next">Next</button>
+            <button data-correlation-adjust="previous">Reverse</button>
+            <button data-correlation-adjust="next">Forward</button>
+<button id="correlation-latest">Return to latest</button>
+<span class="muted" id="correlation-range-mode"></span>
             <button data-correlation-adjust="in">Zoom in</button>
             <button data-correlation-adjust="out">Zoom out</button>
             <button id="correlation-export">Export CSV</button>
@@ -413,8 +415,10 @@
                 <h3 id="analysis-chart-title">HISTORICAL DATA</h3>
 
                 <div class="chart-actions">
-                    <button id="analysis-previous">Previous</button>
-                    <button id="analysis-next">Next</button>
+                    <button id="analysis-previous">Reverse</button>
+                    <button id="analysis-next">Forward</button>
+<button id="analysis-latest">Return to latest</button>
+<span class="muted" id="analysis-range-mode"></span>
                     <button id="analysis-zoom-in">Zoom in</button>
                     <button id="analysis-zoom-out">Zoom out</button>
                     <button id="analysis-export">Export CSV</button>

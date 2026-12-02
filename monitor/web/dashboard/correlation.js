@@ -84,9 +84,59 @@
         $("correlation-end").value = end;
     }
 
+    let selectedDays = 30;
+
+    function updateNavigation() {
+        const end = $("correlation-end").value;
+        const today = localDate(Date.now() / 1000);
+
+        const enabled =
+            [7, 30, 90, 180].includes(selectedDays);
+
+        for (const button of document.querySelectorAll(
+            "[data-correlation-adjust]"
+        )) {
+            const action =
+                button.dataset.correlationAdjust;
+
+            if (action === "previous") {
+                button.disabled = !enabled;
+            }
+
+            if (action === "next") {
+                button.disabled =
+                    !enabled || end >= today;
+            }
+        }
+
+        $("correlation-latest").disabled =
+            !enabled || end >= today;
+
+        for (const button of document.querySelectorAll(
+            "[data-correlation-days]"
+        )) {
+            button.classList.toggle(
+                "selected",
+                Number(button.dataset.correlationDays)
+                    === selectedDays
+            );
+        }
+
+        setText(
+            "correlation-range-mode",
+            enabled
+                ? `Range: ${selectedDays} days`
+                : "Custom range"
+        );
+    }
+
     function preset(days) {
+        selectedDays = days;
+
         const today = localDate(Date.now() / 1000);
         setRange(addDays(today, -days), today);
+
+        updateNavigation();
     }
 
     function create(tag, text, className) {
@@ -577,8 +627,11 @@
             return;
         }
 
+        updateNavigation();
+
         remember("start", start);
         remember("end", end);
+        remember("preset", String(selectedDays));
 
         setText(
             "correlation-status",
@@ -687,15 +740,39 @@
 
         if (!Number.isInteger(days) || days < 1) return;
 
-        if (action === "previous") {
-            setRange(addDays(start, -days), start);
-        }
+        if (action === "previous"
+            || action === "next") {
 
-        if (action === "next") {
-            setRange(end, addDays(end, days));
+            if (![7, 30, 90, 180]
+                .includes(selectedDays)) return;
+
+            if (action === "previous") {
+                setRange(
+                    addDays(start, -selectedDays),
+                    start
+                );
+            } else {
+                const today =
+                    localDate(Date.now() / 1000);
+
+                if (end >= today) return;
+
+                const proposed =
+                    addDays(end, selectedDays);
+
+                const target =
+                    proposed > today ? today : proposed;
+
+                setRange(
+                    addDays(target, -selectedDays),
+                    target
+                );
+            }
         }
 
         if (action === "in" && days > 1) {
+            selectedDays = null;
+
             const trim = Math.max(
                 1, Math.floor(days / 4)
             );
@@ -707,6 +784,8 @@
         }
 
         if (action === "out") {
+            selectedDays = null;
+
             const extra = Math.min(
                 MAX_DAYS - days, days
             );
@@ -789,7 +868,17 @@
 
     if (savedStart && savedEnd) {
         setRange(savedStart, savedEnd);
+
+        const savedPreset =
+            Number(preference("preset", "0"));
+
+        selectedDays =
+            [7, 30, 90, 180].includes(savedPreset)
+            && addDays(savedStart, savedPreset) === savedEnd
+                ? savedPreset : null;
     }
+
+    updateNavigation();
 
     const savedMetric = preference("metric", "cycles");
 
@@ -814,6 +903,24 @@
             adjust(button.dataset.correlationAdjust)
         );
     }
+
+    for (const id of [
+        "correlation-start", "correlation-end"
+    ]) {
+        $(id).addEventListener("input", () => {
+            selectedDays = null;
+            updateNavigation();
+        });
+    }
+
+    $("correlation-latest")
+        .addEventListener("click", () => {
+            if (![7, 30, 90, 180]
+                .includes(selectedDays)) return;
+
+            preset(selectedDays);
+            load();
+        });
 
     $("correlation-apply")
         .addEventListener("click", load);
