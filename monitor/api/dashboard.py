@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from monitor.api.app import create_app
+from monitor.api.security import install
 
 
 def create_dashboard():
-    return create_app({
+    app = create_app({
         "HISTORICAL_DATABASE":
             Path.home() / "data/sumppi.db",
         "SUMMARY_DATABASE":
@@ -16,3 +17,6 @@ def create_dashboard():
         "WEATHER_DATABASE":
             Path.home() / "data/sumppi-weather.db",
     })
+
+    install(app)
+    return app
