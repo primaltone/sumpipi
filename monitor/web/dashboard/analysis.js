@@ -542,6 +542,26 @@
                 )), 2) + " in"
                 : "--");
 
+        const snowfall = points.filter(
+            p => finite(p.snowfall_inches)
+        );
+
+        summaryCard(
+            "Recorded snowfall",
+            snowfall.length
+                ? number(sum(snowfall.map(
+                    p => p.snowfall_inches
+                )), 2) + " in"
+                : "--"
+        );
+
+        summaryCard(
+            "Days with snowfall",
+            snowfall.filter(
+                p => p.snowfall_inches > 0
+            ).length
+        );
+
         summaryCard("Observed days", result.observed_days);
         summaryCard("Missing days", result.missing_days);
         summaryCard("Days with precipitation data",
@@ -554,6 +574,27 @@
             })), {
                 minimum: 0,
                 bars: true,
+                dateOnly: true
+            });
+
+        plot("Daily snowfall", "in",
+            points.map(p => ({
+                x: p.x,
+                value: p.snowfall_inches
+            })), {
+                minimum: 0,
+                bars: true,
+                color: "#dbeafe",
+                dateOnly: true
+            });
+
+        plot("Snow depth", "in",
+            points.map(p => ({
+                x: p.x,
+                value: p.snow_depth_inches
+            })), {
+                minimum: 0,
+                color: "#a78bfa",
                 dateOnly: true
             });
 

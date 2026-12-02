@@ -5,12 +5,13 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
     <title>SumpPi — Monitoring Dashboard</title>
-    <link rel="stylesheet" href="dashboard.css?v=web009a">
-    <script src="forecast.js?v=web009a" defer></script>
-    <script src="dashboard.js?v=web009a" defer></script>
-    <script src="analysis.js?v=web009a" defer></script>
-    <script src="system.js?v=web009a" defer></script>
-    <script src="correlation.js?v=web009a" defer></script>
+    <link rel="stylesheet" href="dashboard.css?v=wx005c">
+    <script src="precipitation.js?v=wx005c" defer></script>
+    <script src="forecast.js?v=wx005c" defer></script>
+    <script src="dashboard.js?v=wx005c" defer></script>
+    <script src="analysis.js?v=wx005c" defer></script>
+    <script src="system.js?v=wx005c" defer></script>
+    <script src="correlation.js?v=wx005c" defer></script>
 </head>
 <body>
 
@@ -258,6 +259,19 @@
             </label>
 
             <button id="correlation-apply">Apply</button>
+
+            <label class="correlation-option">
+                <input id="correlation-snow"
+                       type="checkbox">
+                Show snowfall and snow depth
+            </label>
+
+            <label class="correlation-option">
+                <input id="correlation-temperature"
+                       type="checkbox">
+                Show outdoor temperature
+            </label>
+
 
         </div>
 

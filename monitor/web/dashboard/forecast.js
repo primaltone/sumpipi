@@ -104,6 +104,11 @@ const precipitationForecast = (() => {
         function finish() {
             if (!current) return;
 
+            current.precipitationType =
+                precipitationStyle.combined(
+                    current.types
+                );
+
             groups.push(current);
             current = null;
         }
@@ -140,7 +145,8 @@ const precipitationForecast = (() => {
                     start,
                     end,
                     amount: 0,
-                    known: true
+                    known: true,
+                    types: new Set()
                 };
             }
 
@@ -151,6 +157,13 @@ const precipitationForecast = (() => {
             )) {
                 current.amount +=
                     point.precipitation_inches;
+
+                if (point.precipitation_inches > 0) {
+                    current.types.add(
+                        point.precipitation_type
+                        ?? "unknown"
+                    );
+                }
             } else {
                 current.known = false;
             }
@@ -276,7 +289,12 @@ const precipitationForecast = (() => {
                 + `${timeLabel(point.end)}: `
                 + (point.value === null
                     ? "Incomplete forecast"
-                    : `${number(point.value, 2)} in`);
+                    : `${number(point.value, 2)} in`
+                        + " liquid equivalent")
+                + (cumulative ? "" : " · "
+                    + precipitationStyle.label(
+                        point.precipitationType
+                    ));
 
             if (point.value === null) {
 
@@ -310,7 +328,9 @@ const precipitationForecast = (() => {
                     y: y(point.value),
                     width: width * .76,
                     height: y(0) - y(point.value),
-                    fill: "#60a5fa",
+                    fill: precipitationStyle.color(
+                        point.precipitationType
+                    ),
                     rx: 3
                 });
 
@@ -560,7 +580,50 @@ const precipitationForecast = (() => {
             ));
         }
 
+        const series =
+            result.native_forecast_series ?? {};
+
+        for (const [key, label] of [
+            ["snowfallAmount", "Expected snowfall"],
+            ["iceAccumulation", "Expected ice"]
+        ]) {
+
+            const accumulation =
+                precipitationStyle.accumulation(
+                    series[key],
+                    groups[0].start,
+                    groups[groups.length - 1].end
+                );
+
+            if (accumulation.total > 0
+                || scope === "detail") {
+
+                metric(
+                    metrics,
+                    accumulation.complete
+                        ? label
+                        : label + " (known subtotal)",
+                    accumulation.total === null
+                        ? "--"
+                        : `${number(
+                            accumulation.total, 2
+                        )} in`
+                );
+            }
+        }
+
         drawChart(container, groups, cumulative);
+
+        if (!cumulative) {
+            precipitationStyle.legend(container);
+        }
+
+        container.append(element(
+            "div", "muted",
+            "Precipitation bars show liquid equivalent. "
+            + "Snow and ice depths are separate "
+            + "whole-native-interval totals."
+        ));
 
         const coverage =
             `${timeLabel(groups[0].start)} – `
@@ -582,13 +645,14 @@ const precipitationForecast = (() => {
             exportButton.addEventListener("click", () => {
 
                 const csv = [
-                    "start_utc,end_utc,precipitation_inches",
+                    "start_utc,end_utc,precipitation_inches,precipitation_type",
                     ...(result.points ?? []).map(p => [
                         new Date(p.start_epoch * 1000)
                             .toISOString(),
                         new Date(p.end_epoch * 1000)
                             .toISOString(),
-                        p.precipitation_inches ?? ""
+                        p.precipitation_inches ?? "",
+                        p.precipitation_type ?? "unknown"
                     ].join(","))
                 ].join("\r\n");
 

@@ -105,6 +105,11 @@
         return {
             date,
             precipitation: null,
+            precipitationType: "unknown",
+            snowfall: null,
+            snowDepth: null,
+            temperatureMin: null,
+            temperatureMax: null,
             cycles: null,
             runtime: null,
             gallons: null,
@@ -187,7 +192,14 @@
         const target = $("correlation-selection");
 
         target.replaceChildren(
-            create("h3", row.date)
+            create("h3", row.date),
+            create(
+                "p",
+                precipitationStyle.label(
+                    row.precipitationType
+                ),
+                "muted"
+            )
         );
 
         const metrics = create(
@@ -196,6 +208,10 @@
 
         const fields = [
             ["Precipitation", row.precipitation, "in", 2],
+            ["Snowfall", row.snowfall, "in", 2],
+            ["Snow depth", row.snowDepth, "in", 2],
+            ["Outdoor minimum", row.temperatureMin, "°F", 1],
+            ["Outdoor maximum", row.temperatureMax, "°F", 1],
             ["Pump cycles", row.cycles, "", 0],
             ["Pump runtime", row.runtime, "h", 2],
             ["Estimated discharge", row.gallons, "gal", 0],
@@ -253,6 +269,7 @@
         const step = width / rows.length;
 
         const water = field === "waterAverage";
+        const temperature = field === "temperatureMax";
 
         const observed = rows.filter(row =>
             Number.isFinite(row[field])
@@ -265,8 +282,19 @@
             )
         );
 
+        const minimum = temperature
+            ? Math.min(
+                0,
+                ...rows.map(row =>
+                    row.temperatureMin ?? 0
+                )
+            )
+            : 0;
+
         const y = value =>
-            H - B - value / maximum * (H - T - B);
+            H - B - (value - minimum)
+                / (maximum - minimum)
+                * (H - T - B);
 
         const x = index =>
             L + (index + .5) * step;
@@ -281,7 +309,8 @@
 
         for (let i = 0; i <= 4; i++) {
 
-            const value = maximum * i / 4;
+            const value = minimum
+                + (maximum - minimum) * i / 4;
 
             svg.append(svgElement("line", {
                 x1: L, x2: W - R,
@@ -336,12 +365,16 @@
 
                 previous = false;
 
-            } else if (water) {
+            } else if (water || temperature) {
 
                 svg.append(svgElement("line", {
                     x1: x(index), x2: x(index),
-                    y1: y(row.waterMin),
-                    y2: y(row.waterMax),
+                    y1: y(temperature
+                        ? row.temperatureMin ?? value
+                        : row.waterMin),
+                    y2: y(temperature
+                        ? row.temperatureMax
+                        : row.waterMax),
                     stroke: color,
                     "stroke-width": 3,
                     opacity: .45
@@ -359,13 +392,17 @@
                     y: y(value),
                     width: step * .8,
                     height: Math.max(1, y(0) - y(value)),
-                    fill: color,
+                    fill: field === "precipitation"
+                        ? precipitationStyle.color(
+                            row.precipitationType
+                        )
+                        : color,
                     rx: 2
                 }));
             }
         }
 
-        if (water) {
+        if (water || temperature) {
             svg.append(svgElement("path", {
                 d: path,
                 fill: "none",
@@ -452,6 +489,10 @@
             "#60a5fa"
         );
 
+        precipitationStyle.legend(
+            container, true
+        );
+
         const field = $("correlation-metric").value;
 
         const titles = {
@@ -473,6 +514,32 @@
             "waterAverage",
             "#60a5fa"
         );
+
+        if ($("correlation-snow").checked) {
+
+            chart(
+                container,
+                "DAILY SNOWFALL (in)",
+                "snowfall",
+                "#dbeafe"
+            );
+
+            chart(
+                container,
+                "SNOW DEPTH (in)",
+                "snowDepth",
+                "#a78bfa"
+            );
+        }
+
+        if ($("correlation-temperature").checked) {
+            chart(
+                container,
+                "OUTDOOR TEMPERATURE (°F) — MIN/MAX",
+                "temperatureMax",
+                "#efb34f"
+            );
+        }
 
         displayDay(
             Math.min(
@@ -571,6 +638,21 @@
                 if (index === 0) {
                     row.precipitation =
                         point.precipitation_inches ?? null;
+
+                    row.precipitationType =
+                        point.precipitation_type ?? "unknown";
+
+                    row.snowfall =
+                        point.snowfall_inches ?? null;
+
+                    row.snowDepth =
+                        point.snow_depth_inches ?? null;
+
+                    row.temperatureMin =
+                        point.temperature_min_f ?? null;
+
+                    row.temperatureMax =
+                        point.temperature_max_f ?? null;
                 }
 
                 if (index === 1) mergePump(row, point);
@@ -643,7 +725,9 @@
         if (!rows.length) return;
 
         const columns = [
-            "date", "precipitation", "cycles",
+            "date", "precipitation",
+            "precipitationType", "snowfall", "snowDepth",
+            "temperatureMin", "temperatureMax", "cycles",
             "runtime", "gallons", "pumpRecords",
             "waterCount", "waterMin",
             "waterMax", "waterAverage"
@@ -743,6 +827,22 @@
             remember("metric", event.target.value);
             render();
         });
+
+    for (const [id, key] of [
+        ["correlation-snow", "snow"],
+        ["correlation-temperature", "temperature"]
+    ]) {
+
+        const control = $(id);
+
+        control.checked =
+            preference(key, "false") === "true";
+
+        control.addEventListener("change", () => {
+            remember(key, String(control.checked));
+            render();
+        });
+    }
 
     window.addEventListener("hashchange", open);
 
