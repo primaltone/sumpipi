@@ -582,3 +582,54 @@ button.primary-button {
         font-size: 20px;
     }
 }
+
+/* Historical correlation */
+
+#correlation-content > article {
+    margin-bottom: 16px;
+}
+
+.correlation-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    margin: 14px 0;
+}
+
+.correlation-inputs label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+}
+
+#correlation-charts svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+#correlation-charts h3 {
+    margin: 18px 0 4px;
+    font-size: 13px;
+}
+
+#correlation-selection {
+    padding: 16px;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    margin: 12px 0;
+}
+
+.correlation-metrics {
+    display: grid;
+    grid-template-columns: repeat(
+        auto-fit, minmax(140px, 1fr)
+    );
+    gap: 16px;
+}
+
+#correlation-content[hidden] {
+    display: none !important;
+}

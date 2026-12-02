@@ -550,6 +550,7 @@ const titles = {
     pump: "Pump Activity",
     environment: "Environment",
     weather: "Weather",
+    correlation: "Correlation",
     events: "Events & Maintenance",
     system: "System & Data",
     settings: "Settings"

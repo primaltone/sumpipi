@@ -5,11 +5,12 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
     <title>SumpPi — Monitoring Dashboard</title>
-    <link rel="stylesheet" href="dashboard.css">
-    <script src="forecast.js" defer></script>
-    <script src="dashboard.js" defer></script>
-    <script src="analysis.js" defer></script>
-    <script src="system.js" defer></script>
+    <link rel="stylesheet" href="dashboard.css?v=web009a">
+    <script src="forecast.js?v=web009a" defer></script>
+    <script src="dashboard.js?v=web009a" defer></script>
+    <script src="analysis.js?v=web009a" defer></script>
+    <script src="system.js?v=web009a" defer></script>
+    <script src="correlation.js?v=web009a" defer></script>
 </head>
 <body>
 
@@ -33,6 +34,7 @@
     <a href="#pump">Pump Activity</a>
     <a href="#environment">Environment</a>
     <a href="#weather">Weather</a>
+    <a href="#correlation">Correlation</a>
     <a href="#events">Events &amp; Maintenance</a>
     <a href="#system">System &amp; Data</a>
     <a href="#settings">Settings</a>
@@ -223,7 +225,76 @@
         <a href="#overview">Return to overview</a>
     </div>
 
-    <div id="analysis-content">
+
+<div id="correlation-content" hidden>
+
+    <article class="panel analysis-controls">
+
+        <h3>CORRELATION DATE RANGE</h3>
+
+        <div class="forecast-controls">
+            <button data-correlation-days="7">7 days</button>
+            <button data-correlation-days="30">30 days</button>
+            <button data-correlation-days="90">90 days</button>
+            <button data-correlation-days="180">180 days</button>
+        </div>
+
+        <div class="correlation-inputs">
+
+            <label>Start date
+                <input id="correlation-start" type="date">
+            </label>
+
+            <label>End date (exclusive)
+                <input id="correlation-end" type="date">
+            </label>
+
+            <label>Pump metric
+                <select id="correlation-metric">
+                    <option value="cycles">Cycles</option>
+                    <option value="runtime">Operating hours</option>
+                    <option value="gallons">Estimated gallons</option>
+                </select>
+            </label>
+
+            <button id="correlation-apply">Apply</button>
+
+        </div>
+
+        <p class="muted">
+            Daily alignment using Eastern calendar dates.
+            NOAA precipitation follows station-reported dates.
+        </p>
+
+    </article>
+
+    <article class="panel analysis-panel">
+
+        <div class="forecast-controls">
+            <button data-correlation-adjust="previous">Previous</button>
+            <button data-correlation-adjust="next">Next</button>
+            <button data-correlation-adjust="in">Zoom in</button>
+            <button data-correlation-adjust="out">Zoom out</button>
+            <button id="correlation-export">Export CSV</button>
+        </div>
+
+        <div id="correlation-charts"></div>
+
+        <div id="correlation-selection"></div>
+
+        <p id="correlation-status" class="muted"></p>
+
+        <p class="muted">
+            Pump activity is assigned to recorded completion.
+            Discharge is estimated from nominal pump flow.
+            Water averages are sample-weighted.
+        </p>
+
+    </article>
+
+</div>
+
+<div id="analysis-content">
 
         <article class="panel analysis-controls">
 
