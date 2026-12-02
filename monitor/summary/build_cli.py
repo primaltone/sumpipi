@@ -245,8 +245,8 @@ def build(args):
                 ):
                     try:
                         notify(
-                            "SumpPi water summary progress",
                             message,
+                            title="SumpPi water summary progress",
                             channel="development",
                         )
                     except Exception as exc:

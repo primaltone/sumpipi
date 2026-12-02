@@ -40,6 +40,7 @@
 
     let activePage = null;
     let lastResult = null;
+    let renderedPage = null;
     let requestGeneration = 0;
 
     const pageRanges = {};
@@ -741,11 +742,16 @@ async function loadAnalysis() {
         const start = inputEpoch("analysis-start");
         const end = inputEpoch("analysis-end");
 
-        lastResult = null;
+        const preserveGraph =
+            renderedPage === page && lastResult !== null;
 
         $("analysis-export").disabled = true;
-        $("analysis-summary").replaceChildren();
-        $("analysis-charts").replaceChildren();
+
+        if (!preserveGraph) {
+            lastResult = null;
+            $("analysis-summary").replaceChildren();
+            $("analysis-charts").replaceChildren();
+        }
 
         if (!finite(start) || !finite(end) || end <= start) {
             setText("analysis-status",
@@ -763,7 +769,12 @@ async function loadAnalysis() {
             quality: $("analysis-quality").value
         };
 
-        setText("analysis-status", "Loading observations...");
+        setText(
+            "analysis-status",
+            preserveGraph
+                ? "Loading requested range; previous result displayed."
+                : "Loading observations..."
+        );
 
         let parameters;
 
@@ -801,13 +812,15 @@ async function loadAnalysis() {
 
             if (generation !== requestGeneration) return;
 
-            lastResult = result;
-
             if (result.status === "unavailable") {
-                setText("analysis-status",
-                    "Historical data unavailable.");
-                return;
+                throw new Error("Historical data unavailable");
             }
+
+            $("analysis-summary").replaceChildren();
+            $("analysis-charts").replaceChildren();
+
+            lastResult = result;
+            renderedPage = page;
 
             const renderers = {
                 water: renderWaterAnalysis,
@@ -857,10 +870,23 @@ async function loadAnalysis() {
         } catch (error) {
             if (generation !== requestGeneration) return;
 
-            setText("analysis-status",
+            let message =
                 `Query unavailable (${error.message}). `
-                + "Try a shorter range or coarser resolution."
-            );
+                + "Try a shorter time range.";
+
+            if (preserveGraph && lastResult) {
+                message +=
+                    " Showing previous successful result: "
+                    + dateLabel(lastResult.start_epoch)
+                    + " to "
+                    + dateLabel(lastResult.end_epoch)
+                    + ".";
+
+                $("analysis-export").disabled =
+                    !lastResult.points.length;
+            }
+
+            setText("analysis-status", message);
         }
 
     }
@@ -1030,7 +1056,9 @@ async function loadAnalysis() {
                 page === "water"
                     && preferences.waterRange === "30d"
                     || page === "weather"
-                    ? "30d" : "7d"
+                    ? "30d"
+                    : page === "environment"
+                        ? "24h" : "7d"
             );
 
             $("analysis-resolution").value =
