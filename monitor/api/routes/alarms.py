@@ -1,0 +1,167 @@
+"""Read-only production alarm status and history."""
+
+import json
+import sqlite3
+
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from flask import Blueprint, jsonify, request, current_app
+
+
+blueprint = Blueprint(
+    "alarms", __name__,
+    url_prefix="/api/v1/alarms"
+)
+
+STALE_SECONDS = 20
+
+
+def connect():
+    path = Path(current_app.config.get(
+        "ALARM_DATABASE",
+        Path.home() / "data/sumppi-alarms.db"
+    ))
+
+    db = sqlite3.connect(
+        path.resolve().as_uri() + "?mode=ro",
+        uri=True,
+        timeout=2
+    )
+
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only=ON")
+    return db
+
+
+@blueprint.get("/status")
+def status():
+
+    result = {
+        "schema_version": 1,
+        "status": "unavailable",
+        "state": None,
+        "updated_at": None,
+        "age_seconds": None,
+        "pending_notifications": None,
+        "active_alarms": None,
+        "last_notification": None,
+    }
+
+    try:
+        with closing(connect()) as db:
+
+            row = db.execute("""
+                SELECT updated_at, state_json
+                FROM alarm_state WHERE id=1
+            """).fetchone()
+
+            if row is None:
+                return jsonify(result)
+
+            state = json.loads(row["state_json"])
+
+            age = (
+                datetime.now(timezone.utc)
+                - datetime.fromisoformat(
+                    row["updated_at"]
+                )
+            ).total_seconds()
+
+            result.update({
+                "state": state,
+                "updated_at": row["updated_at"],
+                "age_seconds": age,
+                "pending_notifications": db.execute("""
+                    SELECT COUNT(*)
+                    FROM alarm_events
+                    WHERE delivered_at IS NULL
+                """).fetchone()[0],
+                "active_alarms": (
+                    int(state["water_alarm"] != "normal")
+                    + int(state["sensor_fault"])
+                    + int(state["monitoring_unavailable"])
+                )
+            })
+
+            latest = db.execute("""
+                SELECT id, event, timestamp, delivered_at
+                FROM alarm_events
+                WHERE delivered_at IS NOT NULL
+                  AND event != 'notification_test'
+                ORDER BY delivered_at DESC, id DESC
+                LIMIT 1
+            """).fetchone()
+
+            if latest:
+                result["last_notification"] = dict(latest)
+
+            if age < -5 or age > STALE_SECONDS:
+                result["status"] = "stale"
+
+            elif state["sensor_status"] in (
+                "stopped", "starting"
+            ):
+                result["status"] = "unavailable"
+
+            else:
+                result["status"] = "ok"
+
+    except (
+        sqlite3.Error, OSError, ValueError,
+        KeyError, TypeError
+    ):
+        result["status"] = "unavailable"
+
+    return jsonify(result)
+
+
+@blueprint.get("/events")
+def events():
+
+    try:
+        limit = int(request.args.get("limit", "100"))
+
+        if not 1 <= limit <= 1000:
+            raise ValueError
+
+    except ValueError:
+        return jsonify({
+            "schema_version": 1,
+            "error": {
+                "code": "invalid_limit",
+                "message": "Limit must be 1 through 1000"
+            }
+        }), 400
+
+    include_tests = (
+        request.args.get("include_tests") == "1"
+    )
+
+    try:
+        with closing(connect()) as db:
+
+            rows = db.execute("""
+                SELECT id, timestamp, event, priority,
+                       message, delivered_at, attempts
+                FROM alarm_events
+                WHERE (? OR event != 'notification_test')
+                ORDER BY id DESC
+                LIMIT ?
+            """, (include_tests, limit)).fetchall()
+
+            return jsonify({
+                "schema_version": 1,
+                "status": "ok",
+                "events": [dict(row) for row in rows],
+                "limit": limit,
+                "include_tests": include_tests
+            })
+
+    except (sqlite3.Error, OSError):
+        return jsonify({
+            "schema_version": 1,
+            "status": "unavailable",
+            "events": []
+        })

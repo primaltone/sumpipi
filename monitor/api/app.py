@@ -29,6 +29,9 @@ def create_app(config=None):
     app.register_blueprint(history_blueprint)
     app.register_blueprint(weather_blueprint)
 
+    from monitor.api.routes.alarms import blueprint as alarms_blueprint
+    app.register_blueprint(alarms_blueprint)
+
     @app.after_request
     def response_headers(response):
         response.headers["Cache-Control"] = "no-store"

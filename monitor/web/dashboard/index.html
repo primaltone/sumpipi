@@ -5,13 +5,14 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
     <title>SumpPi — Monitoring Dashboard</title>
-    <link rel="stylesheet" href="dashboard.css?v=wx005c">
+    <link rel="stylesheet" href="dashboard.css?v=alm002a">
     <script src="precipitation.js?v=wx005c" defer></script>
     <script src="forecast.js?v=wx005c" defer></script>
     <script src="dashboard.js?v=wx005c" defer></script>
     <script src="analysis.js?v=wx005c" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=wx005c" defer></script>
+    <script src="alarms.js?v=alm002a" defer></script>
 </head>
 <body>
 
@@ -44,6 +45,35 @@
 <main>
 
 <section id="overview" class="page">
+    <article id="alarm-panel" class="panel"
+             data-severity="warning">
+
+        <div class="alarm-panel-header">
+            <div>
+                <div class="muted">WATER ALARM MONITORING</div>
+                <h2 id="alarm-headline" aria-live="polite">
+                    Checking alarm service
+                </h2>
+                <div id="alarm-heartbeat" class="muted">--</div>
+            </div>
+            <a href="#events">Alarm history</a>
+        </div>
+
+        <div class="alarm-status-grid">
+            <div><span>Water alarm</span>
+                <strong id="alarm-water">--</strong></div>
+            <div><span>Water sensor</span>
+                <strong id="alarm-sensor">--</strong></div>
+            <div><span>Monitoring</span>
+                <strong id="alarm-monitor">--</strong></div>
+            <div><span>Active alarms</span>
+                <strong id="alarm-count">--</strong></div>
+            <div><span>Pending notifications</span>
+                <strong id="alarm-pending">--</strong></div>
+        </div>
+
+    </article>
+
     <div class="page-heading">
         <div>
             <h2>System Overview</h2>
@@ -622,6 +652,39 @@
     </div>
 
 </div>
+
+
+<article id="alarm-events-content" class="panel" hidden>
+
+    <h2>Alarm Event History</h2>
+
+    <div class="alarm-history-controls">
+        <label>
+            <input type="checkbox" id="alarm-include-tests">
+            Include test notifications
+        </label>
+
+        <label>Recent events
+            <select id="alarm-history-limit">
+                <option value="50">50</option>
+                <option value="100" selected>100</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+            </select>
+        </label>
+
+        <button id="alarm-history-refresh">Refresh</button>
+        <button id="alarm-history-export">Export CSV</button>
+    </div>
+
+    <p class="muted">
+        Delivery status indicates notification server acceptance,
+        not confirmation that a phone displayed the notification.
+    </p>
+
+    <div id="alarm-event-list"></div>
+
+</article>
 
 <article id="analysis-placeholder" class="panel" hidden>
         <p class="muted">
