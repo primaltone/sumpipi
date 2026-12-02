@@ -19,6 +19,7 @@ from monitor.queries.database import (
 )
 
 from monitor.queries.environment import query_environment
+from monitor.app.environment_quality import load_policy
 
 
 from monitor.summary.pump_reader import query_projection
@@ -66,13 +67,15 @@ def historical_options():
 
 @blueprint.get("/api/v1/environment")
 def environment():
-    options = historical_options()
+    options = parse_historical_request(request.args)
+    policy = load_policy()
 
     try:
         points = query_environment(
             current_app.config["HISTORICAL_DATABASE"],
             options,
             current_app.config["QUERY_TIMEOUT_SECONDS"],
+            policy=policy,
         )
 
     except (
@@ -85,6 +88,9 @@ def environment():
     return jsonify({
         "schema_version": 1,
         "sensor": "environment",
+        "quality": options.quality,
+        "quality_policy_version": policy.version,
+        "data_source": "historical_database",
         "start_epoch": options.time_range.start_epoch,
         "end_epoch": options.time_range.end_epoch,
         "resolution": options.resolution,

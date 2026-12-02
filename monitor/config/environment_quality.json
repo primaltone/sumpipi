@@ -1,0 +1,6 @@
+{
+    "policy_version": "1.0.0",
+    "temperature_min_centi_f": 3200,
+    "temperature_max_centi_f": 11000,
+    "zero_humidity_suspect": true
+}
