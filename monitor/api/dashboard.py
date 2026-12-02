@@ -8,9 +8,9 @@ from monitor.api.app import create_app
 def create_dashboard():
     return create_app({
         "HISTORICAL_DATABASE":
-            Path.home() / "data/sumppi-dev.db",
+            Path.home() / "data/sumppi.db",
         "SUMMARY_DATABASE":
-            Path.home() / "data/sumppi-summary-dev.db",
+            None,
         "WEATHER_DATABASE":
             Path.home() / "data/sumppi-weather.db",
     })
