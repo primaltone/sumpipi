@@ -130,24 +130,41 @@ def pump_activity():
 
             parameters = (run["id"], start, end)
 
-            where = """
-                FROM v_pump_activity
-                WHERE run_id = ?
-                  AND status = 'accepted'
-                  AND time_quality = 'resolved'
-                  AND recorded_completion_utc >= ?
-                  AND recorded_completion_utc < ?
+            # Short ranges benefit from starting with the
+            # indexed water observation timestamps.
+            if end - start <= 7 * 86400:
+                where = """
+                    FROM water_samples AS w
+                    INDEXED BY idx_water_utc_time
+                    CROSS JOIN pump_activity AS a
+                    INDEXED BY idx_activity_sample_run_status
+                    ON a.current_sample_id = w.id
+                """
+            else:
+                where = """
+                    FROM pump_activity AS a
+                    JOIN water_samples AS w
+                    ON w.id = a.current_sample_id
+                """
+
+            where += """
+                WHERE a.run_id = ?
+                  AND a.status = 'accepted'
+                  AND w.time_quality = 'resolved'
+                  AND w.timestamp_utc >= ?
+                  AND w.timestamp_utc < ?
             """
 
             if options.resolution == "raw":
                 rows = fetch_bounded(
                     db,
                     """
-                    SELECT id, recorded_completion_utc,
-                           cycle_count, runtime_ms,
-                           flags_json
+                    SELECT a.id,
+                           w.timestamp_utc AS recorded_completion_utc,
+                           a.cycle_count, a.runtime_ms,
+                           a.flags_json
                     """ + where + """
-                    ORDER BY recorded_completion_utc, id
+                    ORDER BY w.timestamp_utc, a.id
                     LIMIT ?
                     """,
                     parameters + (
@@ -195,8 +212,8 @@ def pump_activity():
 
                 cursor = db.execute(
                     """
-                    SELECT recorded_completion_utc,
-                           cycle_count, runtime_ms
+                    SELECT w.timestamp_utc AS recorded_completion_utc,
+                           a.cycle_count, a.runtime_ms
                     """ + where,
                     parameters,
                 )
@@ -301,7 +318,7 @@ def pump_statistics():
                        COUNT(*) AS activity_records,
                        COALESCE(SUM(cycle_count), 0) AS cycles,
                        COALESCE(SUM(runtime_ms), 0) AS runtime_ms
-                FROM v_pump_activity
+                FROM pump_activity
                 WHERE run_id = ?
                 GROUP BY status
             """, (run["id"],)).fetchall()
