@@ -523,12 +523,6 @@
             count: raw ? 1 : p.selected_count
         }));
 
-        const count = sum(points.map(p => p.count));
-
-        const total = sum(points.map(
-            p => finite(p.value) ? p.value * p.count : 0
-        ));
-
         summaryCard("Minimum",
             number(extrema(points.map(p => p.min), "min"), 2)
             + " in");
@@ -536,11 +530,6 @@
         summaryCard("Maximum",
             number(extrema(points.map(p => p.max), "max"), 2)
             + " in");
-
-        summaryCard("Sample-weighted average",
-            count ? number(total / count, 2) + " in" : "--");
-
-        summaryCard("Selected observations", number(count, 0));
 
         plot("Water level", "in", points, {
             start: result.start_epoch,
@@ -718,28 +707,6 @@
                     p => p.precipitation_inches
                 )), 2) + " in"
                 : "--");
-
-        const snowfall = points.filter(
-            p => finite(p.snowfall_inches)
-        );
-
-        summaryCard(
-            "Recorded snowfall",
-            snowfall.length
-                ? number(sum(snowfall.map(
-                    p => p.snowfall_inches
-                )), 2) + " in"
-                : "--"
-        );
-
-        summaryCard(
-            "Recorded days with snowfall",
-            snowfall.length
-                ? snowfall.filter(
-                    p => p.snowfall_inches > 0
-                ).length
-                : "No data"
-        );
 
         summaryCard("Observed days", result.observed_days);
         summaryCard("Days with precipitation data",

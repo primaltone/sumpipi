@@ -9,9 +9,11 @@ const precipitationStyle = (() => {
         snow_present: ["#dbeafe", "Snow recorded"],
         mixed: ["#a78bfa", "Mixed types"],
         ice: ["#efb34f", "Freezing precipitation"],
-        unknown: ["#94a3b8", "Unknown type"],
+        unknown: ["#94a3b8", "Type uncertain"],
         none: ["#64748b", "No precipitation"]
     };
+
+    const uncertain = {base: "#334155", stripe: "#a5b4fc"};
 
     function color(type) {
         return (styles[type] ?? styles.unknown)[0];
@@ -29,6 +31,9 @@ const precipitationStyle = (() => {
         if (!unique.size) return "none";
 
         if (unique.has("unknown")) return "unknown";
+        if (unique.has("rain_likely") && [...unique].every(
+            type => type === "rain" || type === "rain_likely"
+        )) return "rain_likely";
 
         if (unique.size > 1) return "mixed";
 
@@ -49,7 +54,9 @@ const precipitationStyle = (() => {
             const item = document.createElement("span");
 
             const swatch = document.createElement("i");
-            swatch.style.background = color(type);
+            swatch.style.background = type === "unknown" && !historical
+                ? `repeating-linear-gradient(135deg, ${uncertain.base} 0 4px, ${uncertain.stripe} 4px 6px)`
+                : color(type);
 
             item.append(
                 swatch,
@@ -118,7 +125,7 @@ const precipitationStyle = (() => {
 
     return {
         color, label, combined,
-        legend, accumulation
+        legend, accumulation, uncertain
     };
 
 })();

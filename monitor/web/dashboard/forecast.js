@@ -248,6 +248,21 @@ const precipitationForecast = (() => {
                 : "Forecast precipitation by period"
         });
 
+        const uncertainId = container.id + "-uncertain-type";
+        const pattern = svgElement("pattern", {
+            id: uncertainId, width: 8, height: 8,
+            patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)"
+        });
+        pattern.append(
+            svgElement("rect", {width: 8, height: 8,
+                fill: precipitationStyle.uncertain.base}),
+            svgElement("rect", {width: 3, height: 8,
+                fill: precipitationStyle.uncertain.stripe})
+        );
+        const defs = svgElement("defs", {});
+        defs.append(pattern);
+        svg.append(defs);
+
         for (let i = 0; i <= 4; i++) {
 
             const value = ceiling * i / 4;
@@ -328,9 +343,9 @@ const precipitationForecast = (() => {
                     y: y(point.value),
                     width: width * .76,
                     height: y(0) - y(point.value),
-                    fill: precipitationStyle.color(
-                        point.precipitationType
-                    ),
+                    fill: point.precipitationType === "unknown"
+                        ? `url(#${uncertainId})`
+                        : precipitationStyle.color(point.precipitationType),
                     rx: 3
                 });
 
@@ -587,6 +602,7 @@ const precipitationForecast = (() => {
             ["snowfallAmount", "Expected snowfall"],
             ["iceAccumulation", "Expected ice"]
         ]) {
+            if (scope === "detail" && key === "snowfallAmount") continue;
 
             const accumulation =
                 precipitationStyle.accumulation(

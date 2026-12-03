@@ -34,25 +34,29 @@ def historical_type(precipitation_mm, snowfall_mm, trace=False):
     return "unknown"
 
 
-def weather_types(raw_value):
-    """Decode NWS categorical weather without guessing."""
+def _weather_types(raw_value):
+    """Return recognized types and whether any supplied type was unrecognized."""
 
     if isinstance(raw_value, str):
         try:
             raw_value = json.loads(raw_value)
         except (ValueError, TypeError):
-            return set()
+            return set(), False
 
     if not isinstance(raw_value, list):
-        return set()
+        return set(), False
 
     result = set()
+    unrecognized = False
 
     for item in raw_value:
         if not isinstance(item, dict):
             continue
 
         weather = item.get("weather")
+        if not isinstance(weather, str):
+            unrecognized |= weather is not None
+            continue
 
         if weather in {
             "rain", "rain_showers", "drizzle",
@@ -72,7 +76,10 @@ def weather_types(raw_value):
         }:
             result.add("ice")
 
-    return result
+        elif weather:
+            unrecognized = True
+
+    return result, unrecognized
 
 
 def forecast_type(point, weather_intervals):
@@ -89,6 +96,7 @@ def forecast_type(point, weather_intervals):
 
     types = set()
     covered = []
+    any_unrecognized = False
 
     for interval in weather_intervals:
         left = max(start, interval["start_epoch"])
@@ -97,26 +105,21 @@ def forecast_type(point, weather_intervals):
         if left >= right:
             continue
 
-        recognized = weather_types(
-            interval["raw_value_json"]
-        )
+        recognized, unrecognized = _weather_types(interval["raw_value_json"])
+        any_unrecognized |= unrecognized
 
         if recognized:
             types.update(recognized)
             covered.append((left, right))
 
-    # Do not assign a definitive classification to
-    # an interval with incomplete categorical coverage.
     cursor = start
-
     for left, right in sorted(covered):
         if left > cursor:
-            return "unknown"
-
+            break
         cursor = max(cursor, right)
 
     if cursor < end:
-        return "unknown"
+        return "rain_likely" if types == {"rain"} and not any_unrecognized else "unknown"
 
     if len(types) > 1:
         return "mixed"
