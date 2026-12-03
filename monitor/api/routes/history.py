@@ -32,6 +32,15 @@ from monitor.queries.history_partition import (
     remaining_timeout,
 )
 import time
+import sqlite3
+from contextlib import closing, contextmanager
+
+from monitor.db.unified_pump_coverage import (
+    historical_coverage,
+    recent_coverage,
+    combine_coverage,
+    readonly,
+)
 
 
 blueprint = Blueprint("history", __name__)
@@ -272,6 +281,104 @@ def environment():
     })
 
 
+@contextmanager
+def recent_activity_fence(database):
+    """Detect external commits across separate read snapshots."""
+    db = None
+    try:
+        db = readonly(database)
+        version = db.execute(
+            "PRAGMA data_version"
+        ).fetchone()[0]
+    except (OSError, sqlite3.Error, RuntimeError, ValueError):
+        if db is not None:
+            db.close()
+        yield lambda: False
+        return
+
+    def unchanged():
+        try:
+            return db.execute(
+                "PRAGMA data_version"
+            ).fetchone()[0] == version
+        except sqlite3.Error:
+            return False
+
+    try:
+        yield unchanged
+    finally:
+        db.close()
+
+
+def classify_pump_coverage(
+    points, start, end, run, *, recent_unchanged=None
+):
+    """Coverage failures must not discard accepted activity."""
+    historical = []
+    recent_intervals = []
+
+    index = current_app.config.get("PUMP_COVERAGE_DATABASE")
+    recent = current_app.config.get("RECENT_DATABASE")
+
+    errors = (
+        OSError, sqlite3.Error, RuntimeError,
+        ValueError, KeyError, TypeError,
+    )
+
+    if (
+        index is not None
+        and start < ARCHIVE_END_EPOCH
+        and run["status"] == "complete"
+    ):
+        try:
+            historical = historical_coverage(
+                current_app.config["HISTORICAL_DATABASE"],
+                index,
+            )
+        except errors as exc:
+            current_app.logger.warning(
+                "Historical pump coverage unavailable: %s", exc
+            )
+
+    if recent is not None and end > ARCHIVE_END_EPOCH:
+        try:
+            with closing(readonly(recent)) as db:
+                recent_intervals = recent_coverage(db)
+        except errors as exc:
+            current_app.logger.warning(
+                "Recent pump coverage unavailable: %s", exc
+            )
+
+    if (
+        recent_unchanged is not None
+        and not recent_unchanged()
+    ):
+        recent_intervals = []
+
+    try:
+        reader = combine_coverage(
+            historical, recent_intervals
+        )
+    except errors as exc:
+        current_app.logger.warning(
+            "Pump coverage combination failed: %s", exc
+        )
+        reader = combine_coverage([], [])
+
+    for point in points:
+        point.update(reader.evaluate(
+            point["start_epoch"], point["end_epoch"]
+        ))
+        point["coverage_continues_before"] = (
+            reader.evaluate(
+                point["start_epoch"] - 1,
+                point["end_epoch"],
+            )["coverage_status"] == "complete"
+        )
+
+    return reader.evaluate(start, end)
+
+
 @blueprint.get("/api/v1/pump/activity")
 def pump_activity():
     options = historical_options()
@@ -282,6 +389,7 @@ def pump_activity():
         "QUERY_TIMEOUT_SECONDS"
     ]
     recent = current_app.config.get("RECENT_DATABASE")
+    range_coverage = None
 
     try:
         with query_connection(
@@ -436,13 +544,29 @@ def pump_activity():
                         cursor.close()
 
             if recent is not None and end > ARCHIVE_END_EPOCH:
-                points = merge_recent_activity(
-                    recent, points, options, deadline
-                )
+                if options.resolution == "raw":
+                    points = merge_recent_activity(
+                        recent, points, options, deadline
+                    )
+                else:
+                    with recent_activity_fence(recent) as unchanged:
+                        points = merge_recent_activity(
+                            recent, points, options, deadline
+                        )
+                        range_coverage = classify_pump_coverage(
+                            points, start, end, run,
+                            recent_unchanged=unchanged,
+                        )
+
                 data_source = (
                     "unified_history"
                     if start < ARCHIVE_END_EPOCH
                     else "recent_database"
+                )
+
+            elif options.resolution != "raw":
+                range_coverage = classify_pump_coverage(
+                    points, start, end, run
                 )
 
             remaining_timeout(deadline)
@@ -472,6 +596,8 @@ def pump_activity():
                 "allocation_method":
                     "recorded_completion",
                 "activity_status": "accepted",
+                **({"range_coverage": range_coverage}
+                   if options.resolution != "raw" else {}),
                 "nominal_flow_gpm":
                     current_app.config["PUMP_NOMINAL_GPM"],
                 "volume_method":

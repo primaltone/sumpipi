@@ -165,6 +165,11 @@
             runtime: null,
             gallons: null,
             pumpRecords: 0,
+            pumpCoveredSeconds: 0,
+            pumpCompleteSeconds: 0,
+            pumpContinuityBroken: false,
+            pumpPreviousEnd: null,
+            pumpCoverage: "unknown",
             waterCount: 0,
             waterSum: 0,
             waterMin: null,
@@ -202,9 +207,35 @@
 
     function mergePump(row, point) {
 
-        if (!point.activity_records) return;
+        const duration =
+            point.end_epoch - point.start_epoch;
 
-        row.pumpRecords += point.activity_records;
+        if (Number.isFinite(point.covered_seconds)) {
+            row.pumpCoveredSeconds += point.covered_seconds;
+        }
+
+        if (row.pumpPreviousEnd !== null
+            && (row.pumpPreviousEnd !== point.start_epoch
+                || point.coverage_continues_before !== true)) {
+            row.pumpContinuityBroken = true;
+        }
+
+        if (row.pumpPreviousEnd === null
+            && point.start_epoch !== midnight(row.date)) {
+            row.pumpContinuityBroken = true;
+        }
+
+        row.pumpPreviousEnd = point.end_epoch;
+
+        if (point.coverage_status === "complete") {
+            row.pumpCompleteSeconds += duration;
+        }
+
+        if (!point.activity_records
+            && !(point.cycle_count > 0)
+            && !(point.runtime_ms > 0)) return;
+
+        row.pumpRecords += point.activity_records ?? 0;
 
         row.cycles =
             (row.cycles ?? 0) + point.cycle_count;
@@ -275,7 +306,7 @@
             metric(
                 label,
                 value === null
-                    ? "--"
+                    ? "No data"
                     : `${number(value, digits)} ${unit}`,
                 metrics
             );
@@ -287,7 +318,8 @@
             "p",
             "Water samples: "
                 + number(row.waterCount, 0)
-                + " · Pump coverage not evaluated.",
+                + " · Pump coverage: "
+                + row.pumpCoverage + ".",
             "muted"
         ));
 
@@ -738,13 +770,34 @@
 
         rows = [...daily.values()];
 
+        for (const row of rows) {
+            const duration =
+                midnight(addDays(row.date, 1))
+                - midnight(row.date);
+
+            row.pumpCoverage =
+                row.pumpCompleteSeconds === duration
+                    && !row.pumpContinuityBroken
+                    && row.pumpPreviousEnd === midnight(addDays(row.date, 1))
+                    ? "complete"
+                    : row.pumpCoveredSeconds > 0
+                        ? "partial" : "unknown";
+
+            if (row.pumpCoverage === "complete"
+                && row.cycles === null) {
+                row.cycles = 0;
+                row.runtime = 0;
+                row.gallons = 0;
+            }
+        }
+
         render();
 
         setText(
             "correlation-status",
             `${days} calendar days · Eastern time · `
             + "Shaded intervals indicate unavailable data "
-            + "or unconfirmed pump inactivity."
+            + "or unconfirmed zero activity."
             + (failures.length
                 ? ` Unavailable queries: ${failures.join(", ")}.`
                 : "")
@@ -830,6 +883,7 @@
             "precipitationType", "snowfall", "snowDepth",
             "temperatureMin", "temperatureMax", "cycles",
             "runtime", "gallons", "pumpRecords",
+            "pumpCoverage", "pumpCoveredSeconds",
             "waterCount", "waterMin",
             "waterMax", "waterAverage"
         ];

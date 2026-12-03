@@ -470,7 +470,16 @@
                         ? "Filtered by quality policy"
                         : nearest.coverage === "unknown"
                             ? "Coverage unknown"
-                            : "Missing")
+                            : nearest.coverage === "partial"
+                                ? "Incomplete coverage"
+                                : "Missing")
+                + (finite(nearest.value)
+                    && nearest.coverage === "partial"
+                    ? " · Incomplete coverage"
+                    : finite(nearest.value)
+                        && nearest.coverage === "unknown"
+                        ? " · Coverage unknown"
+                        : "")
                 + (finite(nearest.min)
                     ? ` · Min ${number(nearest.min, 2)}`
                     : "")
@@ -553,6 +562,7 @@
         );
 
         const confirmedZero = points.length > 0
+            && result.range_coverage?.coverage_status === "complete"
             && points.every(p =>
                 p.coverage_status === "complete"
                 && p.cycle_count === 0
@@ -564,30 +574,45 @@
         summaryCard("Recorded accepted cycles",
             known
                 ? number(sum(points.map(p => p.cycle_count)), 0)
-                : "Unknown");
+                : "No data");
 
         summaryCard("Recorded operating hours",
             known
                 ? number(sum(points.map(p => p.runtime_ms))
                     / 3600000, 2)
-                : "Unknown");
+                : "No data");
 
         summaryCard("Estimated recorded discharge",
             known
                 ? number(sum(points.map(p => p.estimated_gallons)), 1)
                     + " gal"
-                : "Unknown");
+                : "No data");
 
         summaryCard("Reconstruction", result.status);
+
+        if (result.resolution !== "raw") {
+            const covered = sum(points.map(
+                p => p.covered_seconds
+            ));
+            const requested =
+                result.end_epoch - result.start_epoch;
+
+            summaryCard("Monitoring coverage",
+                requested > 0
+                    ? number(100 * covered / requested, 1) + "%"
+                    : "No data");
+        }
 
         const metric = field => points.map(p => ({
             x: pointEpoch(p),
 
-            // Empty buckets with unknown coverage are
-            // not confirmed zero-activity intervals.
-            value: p.coverage_status === "unknown"
-                && p.activity_records === 0
-                ? null : p[field],
+            // Preserve recorded activity, but show zero
+            // only when the entire bucket has coverage.
+            value: p.coverage_status === "complete"
+                || p.activity_records > 0
+                || p.cycle_count > 0
+                || p.runtime_ms > 0
+                ? p[field] : null,
             coverage: p.coverage_status
         }));
 
@@ -982,8 +1007,18 @@ async function loadAnalysis() {
             if (count === 0) {
                 note = "No historical data available.";
             } else if (page === "pump") {
-                note = "Pump inactivity has not been confirmed "
-                    + "for periods without recorded activity.";
+                if (result.resolution === "raw") {
+                    note = "Recorded completed cycles only.";
+                } else if (
+                    result.range_coverage?.coverage_status !== "complete"
+                    || result.points.some(
+                        p => p.coverage_status !== "complete"
+                    )
+                ) {
+                    note = "Coverage is incomplete for some periods. "
+                        + "Recorded activity is retained; "
+                        + "unconfirmed zeros are omitted.";
+                }
             } else if (page === "environment") {
                 if (result.quality === "suspect") {
                     note = "Showing questionable measurements.";

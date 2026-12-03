@@ -135,6 +135,7 @@ class PumpAPITests(unittest.TestCase):
         self.assertEqual(result["reconstruction_run_id"], 2)
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["point_count"], 2)
+        self.assertNotIn("range_coverage", result)
 
         self.assertEqual(
             sum(p["cycle_count"] for p in result["points"]),
@@ -159,6 +160,120 @@ class PumpAPITests(unittest.TestCase):
 
         self.assertEqual(second["cycle_count"], 0)
         self.assertEqual(second["coverage_status"], "unknown")
+
+    def test_coverage_preserves_activity(self):
+        from monitor.api.routes.history import (
+            classify_pump_coverage,
+        )
+
+        app = create_app({
+            "TESTING": True,
+            "HISTORICAL_DATABASE": self.path,
+            "PUMP_COVERAGE_DATABASE": self.path,
+        })
+
+        points = [
+            {
+                "start_epoch": 100,
+                "end_epoch": 110,
+                "cycle_count": 0,
+                "runtime_ms": 0,
+            },
+            {
+                "start_epoch": 110,
+                "end_epoch": 120,
+                "cycle_count": 3,
+                "runtime_ms": 20000,
+            },
+            {
+                "start_epoch": 120,
+                "end_epoch": 130,
+                "cycle_count": 0,
+                "runtime_ms": 0,
+            },
+        ]
+
+        with app.app_context(), patch(
+            "monitor.api.routes.history.historical_coverage",
+            return_value=[(100, 115)],
+        ):
+            classify_pump_coverage(
+                points, 100, 130, {"status": "complete"}
+            )
+
+        self.assertEqual(
+            [p["coverage_status"] for p in points],
+            ["complete", "partial", "unknown"],
+        )
+        self.assertEqual(
+            [p["covered_seconds"] for p in points],
+            [10, 5, 0],
+        )
+        self.assertEqual(points[1]["cycle_count"], 3)
+        self.assertEqual(points[1]["runtime_ms"], 20000)
+
+        with app.app_context(), patch(
+            "monitor.api.routes.history.historical_coverage",
+            side_effect=RuntimeError("Stale coverage"),
+        ):
+            classify_pump_coverage(
+                points, 100, 130, {"status": "complete"}
+            )
+
+        self.assertTrue(all(
+            p["coverage_status"] == "unknown"
+            for p in points
+        ))
+        self.assertEqual(points[1]["cycle_count"], 3)
+
+    def test_recent_coverage_failure_preserves_archive(self):
+        from monitor.api.routes.history import (
+            classify_pump_coverage,
+            ARCHIVE_END_EPOCH,
+        )
+
+        cutoff = ARCHIVE_END_EPOCH
+
+        app = create_app({
+            "TESTING": True,
+            "HISTORICAL_DATABASE": self.path,
+            "PUMP_COVERAGE_DATABASE": self.path,
+            "RECENT_DATABASE": self.path,
+        })
+
+        points = [
+            {
+                "start_epoch": cutoff - 20,
+                "end_epoch": cutoff - 10,
+                "cycle_count": 0,
+            },
+            {
+                "start_epoch": cutoff,
+                "end_epoch": cutoff + 10,
+                "cycle_count": 2,
+            },
+        ]
+
+        with app.app_context(), patch(
+            "monitor.api.routes.history.historical_coverage",
+            return_value=[(cutoff - 30, cutoff - 1)],
+        ), patch(
+            "monitor.api.routes.history.recent_coverage",
+            side_effect=RuntimeError("Stale checkpoint"),
+        ):
+            classify_pump_coverage(
+                points, cutoff - 20, cutoff + 10,
+                {"status": "complete"},
+            )
+
+        self.assertEqual(
+            points[0]["coverage_status"], "complete"
+        )
+        self.assertEqual(
+            points[1]["coverage_status"], "unknown"
+        )
+        self.assertEqual(points[1]["cycle_count"], 2)
+
 
     def test_estimated_volume(self):
         result = self.activity()

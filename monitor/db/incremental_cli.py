@@ -207,6 +207,19 @@ def main():
                     flush=True,
                 )
 
+            if production_recent and not stopped:
+                from monitor.db.recent_pump_coverage import (
+                    update_with_recovery,
+                )
+                covered = update_with_recovery(
+                    db, baseline,
+                    should_stop=lambda: stopped,
+                )
+                print(
+                    f"Updated coverage for {covered} water records",
+                    flush=True,
+                )
+
     print(
         f"Ingested {count} records in "
         f"{monotonic() - started:.3f}s",
