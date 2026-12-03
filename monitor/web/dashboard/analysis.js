@@ -473,6 +473,8 @@
                             : nearest.coverage === "partial"
                                 ? "Incomplete coverage"
                                 : "Missing")
+                + (nearest.trace ? " · Trace precipitation" : "")
+                + (nearest.qualityReported === false ? " · No source quality flag" : "")
                 + (finite(nearest.value)
                     && nearest.coverage === "partial"
                     ? " · Incomplete coverage"
@@ -641,63 +643,6 @@
     function renderEnvironmentAnalysis(result) {
         const raw = result.resolution === "raw";
 
-        const selected = raw
-            ? result.points.length
-            : sum(result.points.map(p => p.selected_count));
-
-        summaryCard(
-            "Selected observations",
-            number(selected, 0)
-        );
-
-        summaryCard(
-            "Quality selection",
-            result.quality === "suspect"
-                ? "Suspect and invalid"
-                : result.quality === "all"
-                    ? "All observations"
-                    : "Valid only"
-        );
-
-        if (!raw) {
-            const observed = sum(
-                result.points.map(p => p.observed_count)
-            );
-
-            summaryCard(
-                "Excluded observations",
-                number(observed - selected, 0)
-            );
-
-            summaryCard(
-                "Suspect observations",
-                number(sum(result.points.map(
-                    p => p.suspect_count
-                )), 0)
-            );
-
-            summaryCard(
-                "Invalid observations",
-                number(sum(result.points.map(
-                    p => p.invalid_count
-                )), 0)
-            );
-
-            summaryCard(
-                "Filtered intervals",
-                result.points.filter(
-                    p => p.coverage_status === "filtered"
-                ).length
-            );
-
-            summaryCard(
-                "Missing intervals",
-                result.points.filter(
-                    p => p.coverage_status === "missing"
-                ).length
-            );
-        }
-
         for (const [field, label, unit, color] of [
             ["temperature_f", "Temperature", "°F", "#efb34f"],
             ["humidity_pct", "Relative humidity", "%", "#4db6ed"]
@@ -730,7 +675,29 @@
         }
     }
 
+    function renderHourlyWeatherAnalysis(result) {
+        const range = {start: result.start_epoch, end: result.end_epoch};
+        const midpoint = p => (p.start_epoch + p.end_epoch) / 2;
+
+        plot("Hourly precipitation", "in", result.points.map(p => ({
+            x: p.precipitation_end_epoch ?? midpoint(p),
+            value: p.precipitation_inches,
+            trace: p.precipitation_trace,
+            qualityReported: p.precipitation_quality_reported
+        })), {...range, minimum: 0, bars: true});
+
+        plot("Outdoor temperature", "°F", result.points.map(p => ({
+            x: p.temperature_epoch ?? midpoint(p),
+            value: p.temperature_f,
+            qualityReported: p.temperature_quality_reported
+        })), {...range, color: "#efb34f"});
+    }
+
     function renderWeatherAnalysis(result) {
+        if (result.resolution === "1h") {
+            return renderHourlyWeatherAnalysis(result);
+        }
+
         const points = result.points.map(p => ({
             ...p,
             x: Date.parse(p.observation_date + "T12:00:00Z") / 1000
@@ -775,7 +742,6 @@
         );
 
         summaryCard("Observed days", result.observed_days);
-        summaryCard("Missing days", result.missing_days);
         summaryCard("Days with precipitation data",
             precipitation.length);
 
@@ -844,6 +810,8 @@ async function loadAnalysis() {
         if (!pages[activePage]) return;
 
         const page = activePage;
+        const hourlyWeather = page === "weather"
+            && $("weather-resolution").value === "1h";
         const generation = ++requestGeneration;
 
         if (rangeMode === "rolling") {
@@ -870,6 +838,12 @@ async function loadAnalysis() {
             lastResult = null;
             $("analysis-summary").replaceChildren();
             $("analysis-charts").replaceChildren();
+        }
+
+        if (selectedPreset === "all" && hourlyWeather) {
+            setText("analysis-status",
+                "Select a shorter range for hourly weather, or switch to Daily.");
+            return;
         }
 
         if (selectedPreset === "all") {
@@ -934,7 +908,8 @@ async function loadAnalysis() {
             preset: selectedPreset,
             mode: rangeMode,
             resolution: $("analysis-resolution").value,
-            quality: $("analysis-quality").value
+            quality: $("analysis-quality").value,
+            weatherResolution: $("weather-resolution").value
         };
 
         setText(
@@ -946,7 +921,7 @@ async function loadAnalysis() {
 
         let parameters;
 
-        if (page === "weather") {
+        if (page === "weather" && !hourlyWeather) {
             parameters = {
                 start: historyBounds?.start_date
                     ?? stationDate(start),
@@ -965,7 +940,7 @@ async function loadAnalysis() {
             parameters = {
                 start: iso(start),
                 end: iso(end),
-                resolution: $("analysis-resolution").value,
+                resolution: hourlyWeather ? "1h" : $("analysis-resolution").value,
                 max_points: 1000
             };
 
@@ -1009,12 +984,6 @@ async function loadAnalysis() {
                 note = "No historical data available.";
             } else if (page === "pump" && result.resolution === "raw") {
                 note = "Recorded completed cycles only.";
-            } else if (page === "environment") {
-                if (result.quality === "suspect") {
-                    note = "Showing questionable measurements.";
-                } else if (result.quality === "all") {
-                    note = "Includes questionable measurements.";
-                }
             }
 
             setText("analysis-status", note);
@@ -1204,6 +1173,7 @@ async function loadAnalysis() {
             !["water", "environment"].includes(page);
 
         $("resolution-control").hidden = page === "weather";
+        $("weather-resolution-control").hidden = page !== "weather";
 
         $("weather-forecast-panel").hidden = page !== "weather";
 
@@ -1223,6 +1193,7 @@ async function loadAnalysis() {
 
             $("analysis-resolution").value = saved.resolution;
             $("analysis-quality").value = saved.quality;
+            $("weather-resolution").value = saved.weatherResolution ?? "1d";
 
         } else {
             const preferences = dashboardPreferences();
@@ -1241,6 +1212,7 @@ async function loadAnalysis() {
                     .includes(preferences.resolution)
                     ? preferences.resolution : "auto";
             $("analysis-quality").value = "valid";
+            $("weather-resolution").value = "1d";
         }
 
         loadAnalysis();
@@ -1276,6 +1248,7 @@ async function loadAnalysis() {
     });
 
     $("analysis-apply").addEventListener("click", loadAnalysis);
+    $("weather-resolution").addEventListener("change", loadAnalysis);
 
     $("analysis-export").addEventListener("click", exportCSV);
 

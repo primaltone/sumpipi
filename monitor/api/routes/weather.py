@@ -15,6 +15,9 @@ from flask import (
 )
 
 from monitor.api.errors import APIError
+from monitor.api.validation import parse_historical_request
+from monitor.weather.hourly_reader import query_hourly
+from monitor.weather.import_daily import STATION as GHCNH_STATION
 from monitor.weather.classification import (
     historical_type,
     forecast_type,
@@ -121,8 +124,42 @@ def parse_date(value):
         ) from None
 
 
+def hourly_weather_history():
+    if "quality" in request.args:
+        raise APIError("invalid_parameter", "Weather quality is source-defined.", 400)
+
+    options = parse_historical_request(request.args)
+    start = options.time_range.start_epoch
+    end = options.time_range.end_epoch
+    with weather_connection() as db:
+        location = get_location(
+            db, "NOAA", current_app.config["NOAA_DAILY_STATION"],
+        )
+        if location["location_key"] != GHCNH_STATION:
+            raise APIError(
+                "weather_unavailable",
+                "Hourly observations are unavailable for the configured station.",
+                503,
+            )
+        points = query_hourly(db, start, end)
+
+    return jsonify({
+        "schema_version": 1,
+        "resolution": "1h",
+        "location": location,
+        "start_epoch": start,
+        "end_epoch": end,
+        "bucket_seconds": options.bucket_seconds,
+        "point_count": len(points),
+        "points": points,
+    })
+
+
 @blueprint.get("/api/v1/weather/history")
 def weather_history():
+    if request.args.get("resolution") == "1h":
+        return hourly_weather_history()
+
     if set(request.args) != {"start", "end"}:
         raise APIError(
             "invalid_parameter",

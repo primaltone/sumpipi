@@ -1,0 +1,11 @@
+[Unit]
+Description=SumpPi NOAA observed-hourly weather refresh
+
+[Timer]
+OnCalendar=*-*-* *:25:00 UTC
+Persistent=true
+AccuracySec=30s
+Unit=sumppi-weather-hourly.service
+
+[Install]
+WantedBy=timers.target

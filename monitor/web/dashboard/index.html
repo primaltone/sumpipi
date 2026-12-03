@@ -9,7 +9,7 @@
     <script src="precipitation.js?v=wx005c" defer></script>
     <script src="forecast.js?v=wx005c" defer></script>
     <script src="dashboard.js?v=rel007-cycle1" defer></script>
-    <script src="analysis.js?v=rel005-pump-details1" defer></script>
+    <script src="analysis.js?v=rel004-hourly1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=rel003f4" defer></script>
     <script src="alarms.js?v=alm003d1c" defer></script>
@@ -431,6 +431,14 @@
                         <option value="1d">Daily (UTC)</option>
                         <option value="7d">7 days</option>
                         <option value="30d">30 days</option>
+                    </select>
+                </label>
+
+                <label id="weather-resolution-control" hidden>
+                    Weather interval
+                    <select id="weather-resolution">
+                        <option value="1d">Daily</option>
+                        <option value="1h">Hourly</option>
                     </select>
                 </label>
 

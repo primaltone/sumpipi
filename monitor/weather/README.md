@@ -98,3 +98,27 @@ journalctl -u sumppi-weather-forecast.service
 
 Weather acquisition does not access the Arduino,
 production sump database or public dashboard.
+
+## NOAA observed hourly weather (GHCNh)
+
+The station-year feed uses Lexington Blue Grass Airport (`USW00093820`).
+`python3 -m monitor.weather.ghcnh --database PATH --raw-root PATH --year 2025 --year 2026`
+refreshes the named years. Without explicit years it refreshes the current
+year and, during January, checks the previous year for late data. The proposed
+hourly timer is separate from the daily observation and forecast services.
+For testing, pass a copy of the weather database and a dedicated raw directory.
+
+The importer archives each distinct complete download as a gzip file named
+with its SHA-256 digest and retains source metadata. A conditional request is
+sent only when its validator matches the active database revision. Imports
+replace only the prior GHCNh rows for the same station-year in one transaction.
+Legacy, daily, and forecast tables retain their existing records and contracts.
+
+Weather history accepts an opt-in `resolution=1h` with offset-aware start and
+end timestamps. The previous date-only request still returns daily values.
+Hourly precipitation uses explicit routine METAR observations. New-source
+accumulations require consecutive hourly routine reports. Intermediate reports,
+unsupported accumulation types, and suspect precipitation are left as gaps.
+Trace reports and measured zeros remain distinguishable. Unflagged NOAA METAR
+observations are labelled as such in chart details. There is no conversion
+from daily totals or forecasts into historical hourly observations.

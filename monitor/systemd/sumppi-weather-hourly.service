@@ -1,0 +1,19 @@
+[Unit]
+Description=SumpPi NOAA observed hourly weather acquisition
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-weather-hourly-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.weather.ghcnh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=300
+UMask=0027
+StandardOutput=journal
+StandardError=journal
