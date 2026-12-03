@@ -163,46 +163,95 @@ char * FormatDate(const time_t time, char *dateStr,const int bufsize) {
 	return dateStr;
 }
 
-int SaveSample(const time_t time, char *buf, unsigned int bufSize, char *basePath, char *fileName) {
-	int Output_fd, rc=-1; char buffer [128]; char timeBuf[128]; char fullLogFileName[128];
-	struct stat st = {0};
-	char dateBuf[11];
 
-	// yeah yeah yeah. ugly, but gotta get something in
+int SaveSample(const time_t time, char *buf,
+               unsigned int bufSize, char *basePath,
+               char *fileName)
+{
+    char directory[256];
+    char path[512];
+    char record[256];
+    char dateBuf[11];
+    char timeBuf[32];
+    struct stat st;
+    int n, fd;
+    size_t written = 0;
 
+    if (!basePath || !fileName || !buf ||
+        bufSize == 0 || bufSize >= 128 ||
+        strlen(buf) != bufSize) {
+        fprintf(stderr, "Invalid sample arguments\n");
+        return -1;
+    }
 
-	// copy base path to file name buf
-	if (!basePath || ! strncpy(fullLogFileName,basePath,sizeof(fullLogFileName))) {
-		printf("Error getting basepath\n");
-	}
-	else if(!FormatDate(time,dateBuf,sizeof(dateBuf))) {
-		printf("Error creating date string\n");
-	}
-	else if (!strncat(fullLogFileName,dateBuf,sizeof(fullLogFileName))) {
-		printf("Error adding date to path\n");
-	}
-	else if (!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if ((stat(fullLogFileName, &st) == -1) && (mkdir(fullLogFileName, 0777)==-1)) {
-		mkdir(fullLogFileName, 0777);
-		printf("Error creating date folder\n");
-	}
-	else if (!strncat(fullLogFileName,fileName,sizeof(fullLogFileName))) {
-		printf("Error adding file name to path\n");
-	}
-	else if((Output_fd = open(fullLogFileName, O_WRONLY | O_CREAT| O_APPEND, 0644)) < 0 ) {
-		printf("Error opening %s for write\n",fullLogFileName);
-	}
-	else if (!FormatTime(time,timeBuf,sizeof(timeBuf))) {
-		printf("Error creating time string\n");
-	}
-	else {
-		snprintf(buffer, sizeof(buffer),"%s %s", timeBuf,buf);
-		rc = write (Output_fd, &buffer,strlen(buffer));
-		close (Output_fd);
-	}
-	return rc;
+    if (!FormatDate(time, dateBuf, sizeof(dateBuf)) ||
+        !FormatTime(time, timeBuf, sizeof(timeBuf))) {
+        return -1;
+    }
+
+    n = snprintf(directory, sizeof(directory),
+                 "%s/%s", basePath, dateBuf);
+
+    if (n < 0 || (size_t)n >= sizeof(directory)) {
+        fprintf(stderr, "Log directory path too long\n");
+        return -1;
+    }
+
+    if (mkdir(directory, 0777) < 0 && errno != EEXIST) {
+        perror("mkdir log directory");
+        return -1;
+    }
+
+    if (stat(directory, &st) < 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "Invalid log directory\n");
+        return -1;
+    }
+
+    n = snprintf(path, sizeof(path),
+                 "%s/%s", directory, fileName);
+
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        fprintf(stderr, "Log file path too long\n");
+        return -1;
+    }
+
+    n = snprintf(record, sizeof(record),
+                 "%s %s", timeBuf, buf);
+
+    if (n < 0 || (size_t)n >= sizeof(record)) {
+        fprintf(stderr, "Sample record too long\n");
+        return -1;
+    }
+
+    fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+
+    if (fd < 0) {
+        perror("open sample log");
+        return -1;
+    }
+
+    while (written < (size_t)n) {
+        ssize_t rc = write(fd, record + written,
+                           (size_t)n - written);
+
+        if (rc < 0 && errno == EINTR)
+            continue;
+
+        if (rc <= 0) {
+            perror("write sample log");
+            close(fd);
+            return -1;
+        }
+
+        written += (size_t)rc;
+    }
+
+    if (close(fd) < 0) {
+        perror("close sample log");
+        return -1;
+    }
+
+    return n;
 }
 
 
@@ -254,12 +303,15 @@ void errno_abort(char* message) {
 }
 
 void current_thread(union sigval arg) {
+	(void)arg;
 	add_request(&reqList,GET_CURRENT, &reqList.request_mutex, &reqList.got_request);
 }
 void distance_thread(union sigval arg) {
+	(void)arg;
 	add_request(&reqList,GET_DISTANCE, &reqList.request_mutex, &reqList.got_request);
 }
 void temp_humidity_thread(union sigval arg) {
+	(void)arg;
 	add_request(&reqList,GET_TEMP_HUMIDITY, &reqList.request_mutex, &reqList.got_request);
 }
 
@@ -366,7 +418,9 @@ int GetEvent(void) {
 		rc = getResponse(rspBuf, sizeof(rspBuf));
 
 		if (rc >= 0) {
+			if (rc < 3) return -2;
 			if (rspBuf[2] == DISTSENSOR1) {
+				if (rc < 5) return -2;
 				int strSize;
 				char buf[128];
 				int distance = ((rspBuf[3] << 8) | rspBuf[4]);
@@ -381,6 +435,7 @@ int GetEvent(void) {
 				sendmail(emailAddressTo,emailAddressFrom,"Sump Monitor WARNING!!\n",buf);
 			}
 			else if (rspBuf[2] == CURRENTPROBE) {
+				if (rc < 7) return -2;
 				unsigned long time_on = (rspBuf[3] << 24) | (rspBuf[4] << 16) | (rspBuf[5] << 8) | rspBuf[6];
 				// jwd grab timestamp here to indicate "last time ran"
 				sumpRunTime_ms+=time_on;
@@ -430,6 +485,7 @@ int ReadSensorData(int sensorID) {
 		/* parse sensor specific data here or send to caller? maybe send to caller and do interesting stuff there*/
 		switch(sensorID) {
 			case DISTSENSOR1:
+				if (rc < 5) return -2;
 				{
 					int strSize;
 					char buf[128];
@@ -454,6 +510,7 @@ int ReadSensorData(int sensorID) {
 				}
 				break;
 			case TEMP_HUMIDITY:
+				if (rc < 7) return -2;
 				{
 					int strSize;
 					char buf[128];
@@ -481,11 +538,12 @@ int ReadSensorData(int sensorID) {
 
 int getResponse(char *buf, int bufSize) {
 	int rc;
-	char dataSize, rxCS, SB,sequenceID;
+	char dataSize = 0, rxCS, SB,sequenceID;
 
 	if (((rc=getArduinoI2Cdata(&SB, 1, arduinoI2Cfd)) < 0) || (SB != START_BYTE)) {// 1) validate start byte
 		if (rc >=0 ) {
-			printf("searching for 0x%02x but received 0x%02x\n",(char)START_BYTE,SB);	
+			printf("searching for 0x%02x but received 0x%02x\n",(char)START_BYTE,SB);
+			rc = -2;
 		}
 		else {
 			printf("Error reading from I2C device\n");
@@ -497,12 +555,13 @@ int getResponse(char *buf, int bufSize) {
 	else if ((rc=getArduinoI2Cdata(&dataSize, 1, arduinoI2Cfd)) < 0) {// 3) get data size
 		printf("Error reading data size: rc = %d\n",rc);	
 	}
-	else if ((dataSize > bufSize) || ((rc=getArduinoI2Cdata(buf,dataSize,arduinoI2Cfd)) < 0)) {
+	else if ((dataSize <= 0 || dataSize > bufSize) || ((rc=getArduinoI2Cdata(buf,dataSize,arduinoI2Cfd)) < 0)) {
 		if (rc < 0) {
 			printf("Error block reading from device: rc = %d\n",rc);
 		}
 		else {
 			printf("invalid size: expected < bufSize: %d received dataSize: %d\n",bufSize,dataSize);
+			rc = -2;
 		}
 	}
 	else if((rc=getArduinoI2Cdata(&rxCS,1, arduinoI2Cfd)) < 0) {
@@ -630,61 +689,88 @@ void handle_event(struct request* a_request)
 }
 #define SUMP_CYCLE_FIELD	"sump_cycle"
 #define SUMP_TIME_FIELD		"sump_run_time"
-void setupSumpData(void) {
-	FILE 	 *pFile;
-	char fullLogFileName[128];
 
-	if (!logFolder || !strncpy(fullLogFileName,logFolder,sizeof(fullLogFileName))) {
-		printf(" Error getting log folder\n");
-	}
-	else if(!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if (!strncat(fullLogFileName,SUMP_CYCLE_STAT_FILE,sizeof(fullLogFileName))) {
-		printf("Error getting sump cycle stat file name\n");
-	}
-	else if((pFile = fopen(fullLogFileName, "r")) == NULL ) {
-		printf("Warning: %s does not exist, initializing stats to zeros.\n",fullLogFileName); 
-	}
-	else {
-		char tag[16];
-		while( fscanf(pFile,"%s",tag) != EOF ) {
-			if( strncmp(tag,SUMP_CYCLE_FIELD,strlen(SUMP_CYCLE_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%lu",&sumpRunCycles) != 1) {
-					printf("error storing saved sump cycle");
-				}
-			}
-			else if( strncmp(tag,SUMP_TIME_FIELD,strlen(SUMP_TIME_FIELD)) == 0 ) {
-				if (fscanf(pFile,"%lu",&sumpRunTime_ms) != 1) {
-					printf("error storing saved sump run time");
-				}
-			}
-		}
-		fclose(pFile);
-	}
-	printf("Initial Sump Cycle Count: %lu, Initial Sump Run Time: %lums\n",sumpRunCycles,sumpRunTime_ms);
-}
-void UpdateSumpStats(void) {
-	FILE 	 *pFile;
-	char fullLogFileName[128];
+static int sumpStatsPath(char *path, size_t capacity)
+{
+    if (!logFolder)
+        return -1;
 
-	if (!logFolder || !strncpy(fullLogFileName,logFolder,sizeof(fullLogFileName))) {
-		printf(" Error getting log folder\n");
-	}
-	else if(!strncat(fullLogFileName,"/",sizeof(fullLogFileName))) {
-		printf("Error adding \"/\" to path\n");
-	}
-	else if (!strncat(fullLogFileName,SUMP_CYCLE_STAT_FILE,sizeof(fullLogFileName))) {
-		printf("Error getting sump cycle stat file name\n");
-	}
-	else if((pFile = fopen(fullLogFileName, "w+")) == NULL ) {
-		printf("Error creating or opening %s\n",fullLogFileName); 
-	}
-	else {
-		fprintf(pFile,"%s:\t%lu\n%s:\t%lu\n",SUMP_CYCLE_FIELD,sumpRunCycles,SUMP_TIME_FIELD,sumpRunTime_ms);
-		fclose(pFile);
-	}
+    int n = snprintf(path, capacity, "%s/%s",
+                     logFolder, SUMP_CYCLE_STAT_FILE);
+
+    if (n < 0 || (size_t)n >= capacity) {
+        fprintf(stderr, "Pump statistics path too long\n");
+        return -1;
+    }
+
+    return 0;
 }
+
+void setupSumpData(void)
+{
+    FILE *pFile;
+    char path[512];
+    char tag[32];
+
+    if (sumpStatsPath(path, sizeof(path)) < 0)
+        return;
+
+    pFile = fopen(path, "r");
+
+    if (!pFile) {
+        perror("open saved pump statistics");
+        return;
+    }
+
+    while (fscanf(pFile, "%31s", tag) == 1) {
+        if (strcmp(tag, SUMP_CYCLE_FIELD ":") == 0 ||
+            strcmp(tag, SUMP_CYCLE_FIELD) == 0) {
+            if (fscanf(pFile, "%lu", &sumpRunCycles) != 1) {
+                fprintf(stderr, "Invalid saved pump cycles\n");
+                break;
+            }
+        } else if (
+            strcmp(tag, SUMP_TIME_FIELD ":") == 0 ||
+            strcmp(tag, SUMP_TIME_FIELD) == 0) {
+            if (fscanf(pFile, "%lu", &sumpRunTime_ms) != 1) {
+                fprintf(stderr, "Invalid saved pump runtime\n");
+                break;
+            }
+        }
+    }
+
+    if (fclose(pFile) != 0)
+        perror("close saved pump statistics");
+
+    printf("Initial Sump Cycle Count: %lu, "
+           "Initial Sump Run Time: %lums\n",
+           sumpRunCycles, sumpRunTime_ms);
+}
+
+void UpdateSumpStats(void)
+{
+    FILE *pFile;
+    char path[512];
+
+    if (sumpStatsPath(path, sizeof(path)) < 0)
+        return;
+
+    pFile = fopen(path, "w");
+
+    if (!pFile) {
+        perror("open pump statistics for writing");
+        return;
+    }
+
+    if (fprintf(pFile, "%s:\t%lu\n%s:\t%lu\n",
+                SUMP_CYCLE_FIELD, sumpRunCycles,
+                SUMP_TIME_FIELD, sumpRunTime_ms) < 0)
+        perror("write pump statistics");
+
+    if (fclose(pFile) != 0)
+        perror("close pump statistics");
+}
+
 
 int setupLogDir(char *logDir) {
 	int rc;
@@ -721,7 +807,7 @@ void setupAlarmThresholds(void) {
 void arduinoReset(int fd){
 	char flushBuf[32];
 	memset(flushBuf,0,sizeof(flushBuf));
-	i2cWriteBlock(flushBuf,sizeof(flushBuf), arduinoI2Cfd);
+	i2cWriteBlock(flushBuf,sizeof(flushBuf), fd);
 	sleep(1);
 }
 
@@ -841,4 +927,5 @@ int main( int argc, char * argv[] ) {
 //	create_timer(CURRENT_INTERVAL,current_thread); // jwd consider taking me out
 	create_timer(TEMP_HUMIDITY_INTERVAL,temp_humidity_thread);
 	(void)pthread_join(arduinoIntThread,NULL);
+	return 0;
 }

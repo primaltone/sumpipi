@@ -2,6 +2,17 @@
 #include <stdlib.h>
 #include <pthread.h>     /* pthread functions and data structures     */
 #include "requests.h"
+#include <string.h>
+
+
+static void check_pthread(int rc, const char *operation)
+{
+    if (rc != 0) {
+        fprintf(stderr, "%s: %s\n",
+                operation, strerror(rc));
+        exit(EXIT_FAILURE);
+    }
+}
 
 #define DEBUG
 #ifdef DEBUG
@@ -13,11 +24,12 @@
 void initRequestList (struct request_list *list, void (*handler)(struct request*)) {
 	pthread_mutexattr_t Attr;
 
-	pthread_mutexattr_init(&Attr);
-	pthread_mutexattr_settype(&Attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&list->request_mutex, &Attr);
+	check_pthread(pthread_mutexattr_init(&Attr), "pthread_mutexattr_init");
+	check_pthread(pthread_mutexattr_settype(&Attr, PTHREAD_MUTEX_RECURSIVE), "pthread_mutexattr_settype");
+	check_pthread(pthread_mutex_init(&list->request_mutex, &Attr), "pthread_mutex_init");
+	check_pthread(pthread_mutexattr_destroy(&Attr), "pthread_mutexattr_destroy");
 
-	pthread_cond_init(&list->got_request, NULL/* &cattr*/);
+	check_pthread(pthread_cond_init(&list->got_request, NULL/* &cattr*/), "pthread_cond_init");
 
 	list->requests = NULL;     /* head of linked list of requests. */
 	list->last_request = NULL; /* pointer to last request.         */
@@ -34,7 +46,6 @@ void initRequestList (struct request_list *list, void (*handler)(struct request*
  */
 void add_request(struct request_list *list, int request_num, pthread_mutex_t* p_mutex, pthread_cond_t*  p_cond_var)
 {
-	int rc;	                    /* return code of pthreads functions.  */
 	struct request* a_request;      /* pointer to newly added request.     */
 
 	/* create structure with new request */
@@ -47,7 +58,7 @@ void add_request(struct request_list *list, int request_num, pthread_mutex_t* p_
 	a_request->next = NULL;
 
 	/* lock the mutex, to assure exclusive access to the list */
-	rc = pthread_mutex_lock(p_mutex);
+	check_pthread(pthread_mutex_lock(p_mutex), "pthread_mutex_lock");
 
 	/* add new request to the end of the list, updating list */
 	/* pointers as required */
@@ -64,10 +75,10 @@ void add_request(struct request_list *list, int request_num, pthread_mutex_t* p_
 	list->num_requests++;
 
 	/* unlock mutex */
-	rc = pthread_mutex_unlock(p_mutex);
+	check_pthread(pthread_mutex_unlock(p_mutex), "pthread_mutex_unlock");
 
 	/* signal the condition variable - there's a new request to handle */
-	rc = pthread_cond_signal(p_cond_var);
+	check_pthread(pthread_cond_signal(p_cond_var), "pthread_cond_signal");
 }
 
 /*
@@ -81,11 +92,10 @@ void add_request(struct request_list *list, int request_num, pthread_mutex_t* p_
  */
 struct request* get_request(struct request_list *list, pthread_mutex_t* p_mutex)
 {
-	int rc;	                    /* return code of pthreads functions.  */
 	struct request* a_request;      /* pointer to request.                 */
 
 	/* lock the mutex, to assure exclusive access to the list */
-	rc = pthread_mutex_lock(p_mutex);
+	check_pthread(pthread_mutex_lock(p_mutex), "pthread_mutex_lock");
 
 	if (list->num_requests > 0) {
 		a_request = list->requests;
@@ -101,7 +111,7 @@ struct request* get_request(struct request_list *list, pthread_mutex_t* p_mutex)
 	}
 
 	/* unlock mutex */
-	rc = pthread_mutex_unlock(p_mutex);
+	check_pthread(pthread_mutex_unlock(p_mutex), "pthread_mutex_unlock");
 
 	/* return the request to the caller. */
 	return a_request;
@@ -133,12 +143,11 @@ void handle_request(struct request* a_request)
  */
 void* handle_requests_loop(void* data)
 {
-	int rc;	                    /* return code of pthreads functions.  */
 	struct request* a_request;      /* pointer to a request.               */
 	struct request_list *list= (struct request_list*)data;
 
 	/* lock the mutex, to access the requests list exclusively. */
-	rc = pthread_mutex_lock(&list->request_mutex);
+	check_pthread(pthread_mutex_lock(&list->request_mutex), "pthread_mutex_lock");
 
 	/* do forever.... */
 	while (1) {
@@ -154,7 +163,7 @@ void* handle_requests_loop(void* data)
 			/* wait for a request to arrive. note the mutex will be */
 			/* unlocked here, thus allowing other threads access to */
 			/* requests list.                                       */
-			rc = pthread_cond_wait(&list->got_request, &list->request_mutex);
+			check_pthread(pthread_cond_wait(&list->got_request, &list->request_mutex), "pthread_cond_wait");
 			/* and after we return from pthread_cond_wait, the mutex  */
 			/* is locked again, so we don't need to lock it ourselves */
 		}
