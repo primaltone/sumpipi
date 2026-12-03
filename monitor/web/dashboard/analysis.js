@@ -588,19 +588,18 @@
                     + " gal"
                 : "No data");
 
-        summaryCard("Reconstruction", result.status);
-
+        const coverage = result.range_coverage;
+        $("pump-data-details").hidden = result.resolution === "raw";
         if (result.resolution !== "raw") {
-            const covered = sum(points.map(
-                p => p.covered_seconds
-            ));
-            const requested =
-                result.end_epoch - result.start_epoch;
+            const percentage = finite(coverage?.covered_seconds)
+                && coverage.requested_seconds > 0
+                ? number(100 * coverage.covered_seconds
+                    / coverage.requested_seconds, 1) + "%"
+                : "No data";
 
-            summaryCard("Monitoring coverage",
-                requested > 0
-                    ? number(100 * covered / requested, 1) + "%"
-                    : "No data");
+            setText("pump-coverage-text", "Monitoring coverage: " + percentage);
+            $("pump-coverage-note").hidden =
+                coverage?.coverage_status === "complete";
         }
 
         const metric = field => points.map(p => ({
@@ -866,6 +865,8 @@ async function loadAnalysis() {
         $("analysis-export").disabled = true;
 
         if (!preserveGraph) {
+            $("pump-data-details").hidden = true;
+            $("pump-data-details").open = false;
             lastResult = null;
             $("analysis-summary").replaceChildren();
             $("analysis-charts").replaceChildren();
@@ -1006,19 +1007,8 @@ async function loadAnalysis() {
 
             if (count === 0) {
                 note = "No historical data available.";
-            } else if (page === "pump") {
-                if (result.resolution === "raw") {
-                    note = "Recorded completed cycles only.";
-                } else if (
-                    result.range_coverage?.coverage_status !== "complete"
-                    || result.points.some(
-                        p => p.coverage_status !== "complete"
-                    )
-                ) {
-                    note = "Coverage is incomplete for some periods. "
-                        + "Recorded activity is retained; "
-                        + "unconfirmed zeros are omitted.";
-                }
+            } else if (page === "pump" && result.resolution === "raw") {
+                note = "Recorded completed cycles only.";
             } else if (page === "environment") {
                 if (result.quality === "suspect") {
                     note = "Showing questionable measurements.";

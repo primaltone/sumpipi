@@ -9,7 +9,7 @@
     <script src="precipitation.js?v=wx005c" defer></script>
     <script src="forecast.js?v=wx005c" defer></script>
     <script src="dashboard.js?v=rel007-cycle1" defer></script>
-    <script src="analysis.js?v=rel003f4" defer></script>
+    <script src="analysis.js?v=rel005-pump-details1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=rel003f4" defer></script>
     <script src="alarms.js?v=alm003d1c" defer></script>
@@ -474,6 +474,15 @@
             </div>
 
             <div id="analysis-charts"></div>
+
+            <details id="pump-data-details" class="panel-footer" hidden>
+                <summary>Data details</summary>
+                <p id="pump-coverage-text"></p>
+                <p id="pump-coverage-note" hidden>
+                    Gaps indicate intervals where pump activity is unknown.
+                    Recorded activity is still shown.
+                </p>
+            </details>
 
             <div id="analysis-status"
                  class="panel-footer"
