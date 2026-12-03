@@ -45,6 +45,7 @@
 
     const pageRanges = {};
     let selectedPreset = "7d";
+    let rangeMode = "rolling";
 
     function latestEnd() {
         return Math.floor(Date.now() / 60000) * 60;
@@ -83,7 +84,9 @@
                 ? "Custom range"
                 : selectedPreset === "all"
                     ? "All history"
-                    : `Range: ${selectedPreset}`
+                    : rangeMode === "historical"
+                        ? `Historical range: ${selectedPreset}`
+                        : `Past ${selectedPreset}`
         );
     }
 
@@ -144,11 +147,15 @@
 
     function selectPreset(name) {
         selectedPreset = name;
+        rangeMode = "rolling";
         const end = latestEnd();
 
-        const start = name === "all"
-            ? Date.parse("2017-12-18T00:00:00-05:00") / 1000
-            : end - presets[name];
+        if (name === "all") {
+            updateNavigation();
+            return;
+        }
+
+        const start = end - presets[name];
 
         setRange(start, end);
         updateNavigation();
@@ -163,7 +170,16 @@
         caption.textContent = label;
 
         const metric = document.createElement("strong");
-        metric.textContent = value;
+        const unavailable = value == null
+            || (typeof value === "number" && !Number.isFinite(value))
+            || (typeof value === "string"
+                && /^(--|NaN|undefined|null)(\s|$)/.test(value));
+
+        metric.textContent = unavailable ? "No data" : value;
+
+        if (unavailable) {
+            metric.classList.add("muted");
+        }
 
         card.append(caption, metric);
 
@@ -413,7 +429,9 @@
                     ? `${number(nearest.value, 2)} ${unit}`
                     : nearest.coverage === "filtered"
                         ? "Filtered by quality policy"
-                        : "Missing")
+                        : nearest.coverage === "unknown"
+                            ? "Coverage unknown"
+                            : "Missing")
                 + (finite(nearest.min)
                     ? ` · Min ${number(nearest.min, 2)}`
                     : "")
@@ -492,16 +510,37 @@
     function renderPumpAnalysis(result) {
         const points = result.points;
 
-        summaryCard("Accepted cycles",
-            number(sum(points.map(p => p.cycle_count)), 0));
+        const recorded = points.filter(p =>
+            p.activity_records > 0
+            || (finite(p.cycle_count) && p.cycle_count > 0)
+            || (finite(p.runtime_ms) && p.runtime_ms > 0)
+        );
 
-        summaryCard("Operating hours",
-            number(sum(points.map(p => p.runtime_ms))
-                / 3600000, 2));
+        const confirmedZero = points.length > 0
+            && points.every(p =>
+                p.coverage_status === "complete"
+                && p.cycle_count === 0
+                && p.runtime_ms === 0
+            );
 
-        summaryCard("Estimated discharge",
-            number(sum(points.map(p => p.estimated_gallons)), 1)
-            + " gal");
+        const known = recorded.length > 0 || confirmedZero;
+
+        summaryCard("Recorded accepted cycles",
+            known
+                ? number(sum(points.map(p => p.cycle_count)), 0)
+                : "Unknown");
+
+        summaryCard("Recorded operating hours",
+            known
+                ? number(sum(points.map(p => p.runtime_ms))
+                    / 3600000, 2)
+                : "Unknown");
+
+        summaryCard("Estimated recorded discharge",
+            known
+                ? number(sum(points.map(p => p.estimated_gallons)), 1)
+                    + " gal"
+                : "Unknown");
 
         summaryCard("Reconstruction", result.status);
 
@@ -512,7 +551,8 @@
             // not confirmed zero-activity intervals.
             value: p.coverage_status === "unknown"
                 && p.activity_records === 0
-                ? null : p[field]
+                ? null : p[field],
+            coverage: p.coverage_status
         }));
 
         const options = {
@@ -636,6 +676,11 @@
             x: Date.parse(p.observation_date + "T12:00:00Z") / 1000
         }));
 
+        const weatherRange = {
+            start: Date.parse(result.start_date + "T00:00:00Z") / 1000,
+            end: Date.parse(result.end_date + "T00:00:00Z") / 1000
+        };
+
         const precipitation = points.filter(
             p => finite(p.precipitation_inches)
         );
@@ -661,10 +706,12 @@
         );
 
         summaryCard(
-            "Days with snowfall",
-            snowfall.filter(
-                p => p.snowfall_inches > 0
-            ).length
+            "Recorded days with snowfall",
+            snowfall.length
+                ? snowfall.filter(
+                    p => p.snowfall_inches > 0
+                ).length
+                : "No data"
         );
 
         summaryCard("Observed days", result.observed_days);
@@ -679,6 +726,7 @@
             })), {
                 minimum: 0,
                 bars: true,
+                ...weatherRange,
                 dateOnly: true
             });
 
@@ -690,6 +738,7 @@
                 minimum: 0,
                 bars: true,
                 color: "#dbeafe",
+                ...weatherRange,
                 dateOnly: true
             });
 
@@ -700,6 +749,7 @@
             })), {
                 minimum: 0,
                 color: "#a78bfa",
+                ...weatherRange,
                 dateOnly: true
             });
 
@@ -708,6 +758,7 @@
                 x: p.x,
                 value: p.temperature_min_f
             })), {
+                ...weatherRange,
                 dateOnly: true
             });
 
@@ -717,6 +768,7 @@
                 value: p.temperature_max_f
             })), {
                 color: "#efb34f",
+                ...weatherRange,
                 dateOnly: true
             });
     }
@@ -734,13 +786,18 @@ async function loadAnalysis() {
         const page = activePage;
         const generation = ++requestGeneration;
 
+        if (rangeMode === "rolling") {
+            selectPreset(selectedPreset);
+        }
+
         if (page === "weather") {
             loadForecast(generation);
         }
 
 
-        const start = inputEpoch("analysis-start");
-        const end = inputEpoch("analysis-end");
+        let start = inputEpoch("analysis-start");
+        let end = inputEpoch("analysis-end");
+        let historyBounds = null;
 
         const preserveGraph =
             renderedPage === page && lastResult !== null;
@@ -751,6 +808,54 @@ async function loadAnalysis() {
             lastResult = null;
             $("analysis-summary").replaceChildren();
             $("analysis-charts").replaceChildren();
+        }
+
+        if (selectedPreset === "all") {
+            setText("analysis-status",
+                "Discovering available history...");
+
+            try {
+                historyBounds = await api("/history/bounds", {
+                    page
+                });
+
+                if (generation !== requestGeneration) return;
+
+                if (historyBounds.status !== "ok") {
+                    throw new Error("No historical observations");
+                }
+
+                if (page === "weather") {
+                    start = Date.parse(
+                        historyBounds.start_date + "T12:00:00Z"
+                    ) / 1000;
+
+                    end = Date.parse(
+                        historyBounds.end_date + "T12:00:00Z"
+                    ) / 1000;
+                } else {
+                    start = historyBounds.start_epoch;
+                    end = historyBounds.end_epoch;
+                }
+
+                setRange(start, end);
+
+            } catch (error) {
+                if (generation !== requestGeneration) return;
+
+                setText("analysis-status",
+                    `History bounds unavailable (${error.message}).`
+                    + (preserveGraph
+                        ? " Showing previous successful result."
+                        : ""));
+
+                if (preserveGraph && lastResult) {
+                    $("analysis-export").disabled =
+                        !lastResult.points.length;
+                }
+
+                return;
+            }
         }
 
         if (!finite(start) || !finite(end) || end <= start) {
@@ -765,6 +870,7 @@ async function loadAnalysis() {
             start,
             end,
             preset: selectedPreset,
+            mode: rangeMode,
             resolution: $("analysis-resolution").value,
             quality: $("analysis-quality").value
         };
@@ -780,8 +886,10 @@ async function loadAnalysis() {
 
         if (page === "weather") {
             parameters = {
-                start: stationDate(start),
-                end: stationDate(end)
+                start: historyBounds?.start_date
+                    ?? stationDate(start),
+                end: historyBounds?.end_date
+                    ?? stationDate(end)
             };
 
             if (parameters.start === parameters.end) {
@@ -966,8 +1074,16 @@ async function loadAnalysis() {
     }
 
     function adjustRange(action) {
-        const start = inputEpoch("analysis-start");
-        const end = inputEpoch("analysis-end");
+        const saved = pageRanges[activePage];
+        const useExact = selectedPreset === "all"
+            && saved?.preset === "all";
+
+        const start = useExact
+            ? saved.start : inputEpoch("analysis-start");
+
+        const end = useExact
+            ? saved.end : inputEpoch("analysis-end");
+
         const duration = end - start;
 
         if (!finite(duration) || duration <= 0) return;
@@ -982,6 +1098,7 @@ async function loadAnalysis() {
             const step = presets[selectedPreset];
 
             if (action === "previous") {
+                rangeMode = "historical";
                 setRange(start - step, start);
             } else {
                 if (end >= latestEnd()) return;
@@ -990,6 +1107,8 @@ async function loadAnalysis() {
                     end + step, latestEnd()
                 );
 
+                rangeMode = target >= latestEnd()
+                    ? "rolling" : "historical";
                 setRange(target - step, target);
             }
         }
@@ -998,6 +1117,7 @@ async function loadAnalysis() {
             if (duration <= 120) return;
 
             selectedPreset = "custom";
+            rangeMode = "custom";
 
             setRange(
                 start + duration / 4,
@@ -1007,6 +1127,7 @@ async function loadAnalysis() {
 
         if (action === "out") {
             selectedPreset = "custom";
+            rangeMode = "custom";
 
             setRange(
                 start - duration / 2,
@@ -1044,7 +1165,15 @@ async function loadAnalysis() {
 
         if (saved) {
             selectedPreset = saved.preset ?? "custom";
-            setRange(saved.start, saved.end);
+            rangeMode = saved.mode ?? "custom";
+
+            if (rangeMode === "rolling"
+                && (selectedPreset === "all"
+                    || Object.hasOwn(presets, selectedPreset))) {
+                selectPreset(selectedPreset);
+            } else {
+                setRange(saved.start, saved.end);
+            }
 
             $("analysis-resolution").value = saved.resolution;
             $("analysis-quality").value = saved.quality;
@@ -1084,7 +1213,9 @@ async function loadAnalysis() {
         "analysis-start", "analysis-end"
     ]) {
         $(id).addEventListener("input", () => {
+            requestGeneration++;
             selectedPreset = "custom";
+            rangeMode = "custom";
             updateNavigation();
         });
     }

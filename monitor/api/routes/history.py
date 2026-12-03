@@ -74,6 +74,161 @@ def historical_options():
     return parse_historical_request(request.args)
 
 
+
+def observation_bounds(db, table, condition, parameters=()):
+    """Return first and last resolved observation timestamps."""
+    values = []
+
+    for direction in ("ASC", "DESC"):
+        row = db.execute(
+            f"SELECT timestamp_utc FROM {table} "
+            f"WHERE timestamp_utc IS NOT NULL AND ({condition}) "
+            f"ORDER BY timestamp_utc {direction} LIMIT 1",
+            parameters,
+        ).fetchone()
+
+        values.append(row[0] if row is not None else None)
+
+    return values
+
+
+@blueprint.get("/api/v1/history/bounds")
+def history_bounds():
+    from datetime import date, timedelta
+    from monitor.api.routes.weather import (
+        weather_connection, get_location,
+    )
+
+    if (
+        set(request.args) != {"page"}
+        or len(request.args.getlist("page")) != 1
+    ):
+        raise APIError(
+            "invalid_parameter",
+            "Supply one history page.",
+            400,
+        )
+
+    page = request.args["page"]
+
+    if page not in ("water", "environment", "pump", "weather"):
+        raise APIError(
+            "invalid_parameter",
+            "Unsupported history page.",
+            400,
+        )
+
+    result = {
+        "schema_version": 1,
+        "page": page,
+        "status": "unavailable",
+    }
+
+    if page == "weather":
+        with weather_connection() as db:
+            location = get_location(
+                db, "NOAA",
+                current_app.config["NOAA_DAILY_STATION"],
+            )
+
+            first, last = db.execute("""
+                SELECT MIN(observation_date),
+                       MAX(observation_date)
+                FROM v_weather_daily
+                WHERE location_id = ?
+            """, (location["id"],)).fetchone()
+
+        if first is not None and last is not None:
+            result.update(
+                status="ok",
+                start_date=first,
+                last_observation_date=last,
+                end_date=(
+                    date.fromisoformat(last)
+                    + timedelta(days=1)
+                ).isoformat(),
+                date_basis="station_reported_date",
+            )
+
+        return jsonify(result)
+
+    table = (
+        "environment_samples"
+        if page == "environment"
+        else "water_samples"
+    )
+
+    deadline = time.monotonic() + current_app.config[
+        "QUERY_TIMEOUT_SECONDS"
+    ]
+
+    starts = []
+    ends = []
+
+    try:
+        recent = current_app.config.get("RECENT_DATABASE")
+
+        for database, partition in (
+            (current_app.config["HISTORICAL_DATABASE"], "archive"),
+            (recent, "recent"),
+        ):
+            if database is None:
+                continue
+
+            condition = "time_quality = 'resolved'"
+            parameters = ()
+
+            if recent is not None:
+                condition += (
+                    " AND timestamp_utc < ?"
+                    if partition == "archive"
+                    else " AND timestamp_utc >= ?"
+                )
+                parameters = (ARCHIVE_END_EPOCH,)
+
+            with query_connection(
+                database, remaining_timeout(deadline)
+            ) as db:
+                db.execute("BEGIN")
+
+                first, last = observation_bounds(
+                    db, table, condition, parameters
+                )
+
+            if first is not None:
+                starts.append(first)
+
+            if last is not None:
+                ends.append(last)
+
+        remaining_timeout(deadline)
+
+        if starts and ends:
+            result.update(
+                status="ok",
+                start_epoch=min(starts),
+                last_observation_epoch=max(ends),
+                end_epoch=max(ends) + 1,
+                bounds_basis=(
+                    "counter_observations"
+                    if page == "pump"
+                    else "resolved_observations"
+                ),
+            )
+
+            if page == "pump":
+                result["coverage_status"] = "not_evaluated"
+
+        return jsonify(result)
+
+    except (
+        QueryLimitError,
+        QueryTimeoutError,
+        QueryDatabaseError,
+    ) as exc:
+        raise database_error(exc) from None
+
+
 @blueprint.get("/api/v1/environment")
 def environment():
     options = parse_historical_request(request.args)
