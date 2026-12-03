@@ -14,6 +14,10 @@ from monitor.db.incremental import (
     initialize_incremental,
 )
 from monitor.db.sources import SourceChangedError
+from monitor.db.recent_pump import (
+    historical_baseline,
+    reconstruct_with_recovery,
+)
 
 
 def ingest_recent(
@@ -137,6 +141,22 @@ def main():
     args = parser.parse_args()
     database = args.database.resolve(strict=True)
 
+    historical = Path.home() / "data" / "sumppi.db"
+    recent = Path.home() / "data" / "sumppi-recent.db"
+
+    if database.samefile(historical):
+        raise RuntimeError(
+            "Refusing to modify frozen historical database"
+        )
+
+    production_recent = (
+        recent.exists() and database.samefile(recent)
+    )
+
+    if production_recent and args.first_date != "2026-12-01":
+        raise RuntimeError("Invalid production cutoff")
+
+
     stopped = False
 
     def stop(signum, frame):
@@ -157,6 +177,19 @@ def main():
                 args.first_date,
                 should_stop=lambda: stopped,
             )
+
+            if production_recent and not stopped:
+                baseline = historical_baseline(historical)
+
+                reconstructed = reconstruct_with_recovery(
+                    db, baseline,
+                    should_stop=lambda: stopped,
+                )
+
+                print(
+                    f"Reconstructed {reconstructed} water records",
+                    flush=True
+                )
 
     print(
         f"Ingested {count} records in "
