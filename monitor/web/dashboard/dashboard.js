@@ -301,7 +301,7 @@ async function refreshStatistics() {
 
     try {
         const response = await fetch(
-            "/index.php?data=1",
+            "/index.php?last_cycle=1",
             {
                 cache: "no-store",
                 signal: AbortSignal.timeout(8000)

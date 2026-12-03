@@ -165,20 +165,11 @@ function lastPumpCycle($current) {
     return $result;
 }
 
-if (isset($_GET['data'])) {
-    header('Content-Type: application/json');
-    header('Cache-Control: no-store, max-age=0');
-
+function readSumpStatus() {
     $sump = readSensor(
         'sump_info.txt',
         '/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) water height: (-?\d+(?:\.\d+)?)" sump run time: (\d+(?:\.\d+)?)s sump cycles: (\d+)$/D',
         10
-    );
-
-    $env = readSensor(
-        'temp_humidity.txt',
-        '/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) temperature: (-?\d+(?:\.\d+)?)F humidity: (\d+(?:\.\d+)?)%$/D',
-        180
     );
 
     if ($sump['data']) {
@@ -190,6 +181,32 @@ if (isset($_GET['data'])) {
             'cycles' => $m[4]
         ];
     }
+    return $sump;
+}
+
+if (($_SERVER['QUERY_STRING'] ?? '') === 'last_cycle=1') {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store, max-age=0');
+
+    $sump = readSumpStatus();
+    echo json_encode([
+        'last_cycle' => lastPumpCycle($sump['data'])
+    ], JSON_THROW_ON_ERROR);
+
+    exit;
+}
+
+if (isset($_GET['data'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store, max-age=0');
+
+    $sump = readSumpStatus();
+
+    $env = readSensor(
+        'temp_humidity.txt',
+        '/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) temperature: (-?\d+(?:\.\d+)?)F humidity: (\d+(?:\.\d+)?)%$/D',
+        180
+    );
 
     if ($env['data']) {
         $m = $env['data'];
