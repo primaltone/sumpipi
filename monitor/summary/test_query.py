@@ -108,6 +108,27 @@ class OptimizedQueryTests(unittest.TestCase):
             self.db, 172800, 259200
         ))
 
+    def test_summary_trailing_uncovered_day(self):
+        self.verify(0, 86460)
+
+    def test_summary_leading_uncovered_day(self):
+        build_day(self.raw, self.db, 86400)
+        self.db.execute("""
+            DELETE FROM water_build_checkpoint
+            WHERE day_start_epoch = 0
+        """)
+        self.verify(0, 172800)
+
+    def test_summary_internal_uncovered_day(self):
+        build_day(self.raw, self.db, 172800)
+        self.verify(0, 259200)
+
+    def test_summary_partial_day_boundary(self):
+        self.verify(86383, 86417)
+
+    def test_summary_no_completed_days(self):
+        self.verify(86400, 172800)
+
     def test_compatible_metadata(self):
         self.assertTrue(compatible(self.db))
 

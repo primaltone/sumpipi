@@ -82,20 +82,26 @@ def compatible(db):
     )
 
 
-def complete_coverage(db, start, end):
+def completed_days(db, start, end):
     first = start // DAY * DAY
     last = (end - 1) // DAY * DAY
 
+    return {
+        row[0] for row in db.execute("""
+            SELECT day_start_epoch
+            FROM water_build_checkpoint
+            WHERE day_start_epoch >= ?
+              AND day_start_epoch <= ?
+        """, (first, last))
+    }
+
+
+def complete_coverage(db, start, end):
+    first = start // DAY * DAY
+    last = (end - 1) // DAY * DAY
     expected = (last - first) // DAY + 1
 
-    actual = db.execute("""
-        SELECT COUNT(*)
-        FROM water_build_checkpoint
-        WHERE day_start_epoch >= ?
-          AND day_start_epoch <= ?
-    """, (first, last)).fetchone()[0]
-
-    return actual == expected
+    return len(completed_days(db, start, end)) == expected
 
 
 def raw_segment(raw, start, end, deadline):
@@ -126,23 +132,36 @@ def raw_segment(raw, start, end, deadline):
 
 
 def merge_interval(
-    raw, db, start, end, deadline
+    raw, db, start, end, deadline, completed=None
 ):
     result = WaterSummary()
     position = start
 
+    if completed is None:
+        completed = completed_days(db, start, end)
+
     while position < end:
         check_deadline(deadline)
+
+        day = position // DAY * DAY
+        boundary = min(end, day + DAY)
+
+        if day not in completed:
+            result.merge(raw_segment(
+                raw, position, boundary, deadline
+            ))
+            position = boundary
+            continue
 
         level = next((
             size for size in LEVELS
             if position % size == 0
-            and position + size <= end
+            and position + size <= boundary
         ), None)
 
         if level is None:
             stop = min(
-                end,
+                boundary,
                 (position // 60 + 1) * 60,
             )
 
@@ -151,7 +170,7 @@ def merge_interval(
             ))
 
         else:
-            stop = end // level * level
+            stop = boundary // level * level
 
             # Stop at the next coarser boundary
             # so larger summaries can be used.
@@ -274,7 +293,9 @@ def query_optimized_water(
             if not source_matches(database, metadata):
                 return fallback()
 
-            if not complete_coverage(db, start, end):
+            completed = completed_days(db, start, end)
+
+            if not completed:
                 return fallback()
 
             check_deadline(deadline)
@@ -302,7 +323,8 @@ def query_optimized_water(
                     )
 
                     summary = merge_interval(
-                        raw, db, left, right, deadline
+                        raw, db, left, right, deadline,
+                        completed
                     )
 
                     points.append(format_bucket(
