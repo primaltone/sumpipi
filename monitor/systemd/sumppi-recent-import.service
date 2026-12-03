@@ -1,0 +1,12 @@
+[Unit]
+Description=SumpPi Recent Sensor Data Ingestion
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-recent-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.db.incremental_cli --database /home/pi/data/sumppi-recent.db --log-root /home/pi/logs --first-date 2026-12-01
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=30min

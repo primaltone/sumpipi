@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic SumpPi Recent Sensor Data Ingestion
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+Unit=sumppi-recent-import.service
+
+[Install]
+WantedBy=timers.target
