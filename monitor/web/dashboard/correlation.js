@@ -8,6 +8,7 @@
     let generation = 0;
     let rows = [];
     let selected = null;
+    let showWaterMeasurementRange = false;
 
     const dayFormat = new Intl.DateTimeFormat(
         "en-CA", {
@@ -328,7 +329,8 @@
         const maximum = Math.max(
             water ? 21 : field === "precipitation" ? .1 : 1,
             ...observed.map(row =>
-                water ? row.waterMax : row[field]
+                water && showWaterMeasurementRange
+                    ? row.waterMax : row[field]
             )
         );
 
@@ -350,6 +352,20 @@
             L + (index + .5) * step;
 
         container.append(create("h3", title));
+
+        if (water && observed.some(row =>
+            Number.isFinite(row.waterMin)
+            && Number.isFinite(row.waterMax)
+            && row.waterMin !== row.waterMax
+        )) {
+            container.append(measurementRangeControl(
+                showWaterMeasurementRange,
+                checked => {
+                    showWaterMeasurementRange = checked;
+                    render();
+                }
+            ));
+        }
 
         const svg = svgElement("svg", {
             viewBox: `0 0 ${W} ${H}`,
@@ -417,18 +433,24 @@
 
             } else if (water || temperature) {
 
-                svg.append(svgElement("line", {
-                    x1: x(index), x2: x(index),
-                    y1: y(temperature
-                        ? row.temperatureMin ?? value
-                        : row.waterMin),
-                    y2: y(temperature
-                        ? row.temperatureMax
-                        : row.waterMax),
-                    stroke: color,
-                    "stroke-width": 3,
-                    opacity: .45
-                }));
+                if (temperature || (
+                    water && showWaterMeasurementRange
+                    && Number.isFinite(row.waterMin)
+                    && Number.isFinite(row.waterMax)
+                )) {
+                    svg.append(svgElement("line", {
+                        x1: x(index), x2: x(index),
+                        y1: y(temperature
+                            ? row.temperatureMin ?? value
+                            : row.waterMin),
+                        y2: y(temperature
+                            ? row.temperatureMax
+                            : row.waterMax),
+                        stroke: color,
+                        "stroke-width": 3,
+                        opacity: .45
+                    }));
+                }
 
                 path += `${previous ? "L" : "M"}`
                     + `${x(index)} ${y(value)} `;
