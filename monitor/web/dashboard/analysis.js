@@ -118,6 +118,7 @@
                 timeZone: LOCAL_ZONE,
                 month: "short",
                 day: "numeric",
+                year: "numeric",
                 hour: "numeric",
                 minute: "2-digit"
             });
@@ -206,7 +207,10 @@
             .reduce((total, value) => total + value, 0);
     }
 
-    function plot(title, unit, points, options = {}) {
+    const measurementRangeState = new Map();
+
+    function plot(title, unit, points, options = {},
+                  previousWrapper = null) {
         const wrapper = document.createElement("div");
         wrapper.className = "analysis-plot";
 
@@ -219,6 +223,32 @@
 
         wrapper.append(heading);
 
+        const supportsRange = points.some(p =>
+            finite(p.min) && finite(p.max)
+            && p.min !== p.max
+        );
+
+        const showRange = supportsRange
+            && measurementRangeState.get(title) === true;
+
+        const mount = () => {
+            if (previousWrapper) {
+                previousWrapper.replaceWith(wrapper);
+            } else {
+                $("analysis-charts").append(wrapper);
+            }
+        };
+
+        if (supportsRange) {
+            wrapper.append(measurementRangeControl(
+                showRange,
+                checked => {
+                    measurementRangeState.set(title, checked);
+                    plot(title, unit, points, options, wrapper);
+                }
+            ));
+        }
+
         const valid = points.filter(
             p => finite(p.value) && finite(p.x)
         );
@@ -230,7 +260,7 @@
                 "No observations available for this range.";
 
             wrapper.append(message);
-            $("analysis-charts").append(wrapper);
+            mount();
             return;
         }
 
@@ -251,11 +281,21 @@
         );
 
         const values = valid.flatMap(p =>
-            [p.value, p.min, p.max].filter(finite)
+            (showRange
+                ? [p.value, p.min, p.max]
+                : [p.value]).filter(finite)
         );
 
-        const yMin = options.minimum
-            ?? Math.min(...values);
+        for (const threshold of options.thresholds ?? []) {
+            if (finite(threshold.value)) {
+                values.push(threshold.value);
+            }
+        }
+
+        const yMin = Math.min(
+            options.minimum ?? Infinity,
+            ...values
+        );
 
         const yMax = Math.max(
             yMin + 0.1,
@@ -317,7 +357,8 @@
 
             const px = x(p.x);
 
-            if (finite(p.min) && finite(p.max)) {
+            if (showRange
+                && finite(p.min) && finite(p.max)) {
                 svg.append(svgElement("line", {
                     x1: px, x2: px,
                     y1: y(p.min), y2: y(p.max),
@@ -373,11 +414,9 @@
                 fill: "#91a4bb",
                 "font-size": 11,
                 "text-anchor": "middle"
-            }, options.dateOnly
-                ? new Date(epoch * 1000)
-                    .toISOString().slice(0, 10)
-                : dateLabel(epoch)
-            ));
+            }, graphDateLabel(
+                epoch, xMax - xMin, options.dateOnly
+            )));
         }
 
         const cursor = svgElement("line", {
@@ -451,7 +490,7 @@
         });
 
         wrapper.append(svg, tooltip);
-        $("analysis-charts").append(wrapper);
+        mount();
     }
 
     function pointEpoch(point) {
@@ -495,10 +534,7 @@
         plot("Water level", "in", points, {
             start: result.start_epoch,
             end: result.end_epoch,
-            minimum: Math.min(
-                0,
-                extrema(points.map(p => p.min), "min") ?? 0
-            ),
+            minimum: 0,
             maximum: 21,
             thresholds: [
                 {value: 14, color: "#efb34f"},

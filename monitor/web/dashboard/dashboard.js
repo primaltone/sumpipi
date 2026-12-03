@@ -387,6 +387,49 @@ function svgElement(tag, attributes, text) {
     return element;
 }
 
+function graphDateLabel(epoch, span, dateOnly = false) {
+    const day = 86400;
+    const options = {
+        timeZone: dateOnly ? "UTC" : LOCAL_ZONE
+    };
+
+    if (!dateOnly && span <= day) {
+        Object.assign(options, {
+            hour: "numeric",
+            minute: "2-digit"
+        });
+    } else if (span <= 90 * day) {
+        Object.assign(options, {
+            month: "short",
+            day: "numeric"
+        });
+    } else if (span <= 730 * day) {
+        Object.assign(options, {
+            month: "short",
+            year: "numeric"
+        });
+    } else {
+        options.year = "numeric";
+    }
+
+    return new Date(epoch * 1000)
+        .toLocaleString("en-US", options);
+}
+
+function measurementRangeControl(checked, onChange) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = checked;
+    input.addEventListener("change", () => {
+        onChange(input.checked);
+    });
+    label.append(input, " Show measurement range");
+    return label;
+}
+
+let dashboardShowMeasurementRange = false;
+
 function renderWaterChart(points, start, end) {
     const container = $("water-chart");
     container.replaceChildren();
@@ -409,9 +452,21 @@ function renderWaterChart(points, start, end) {
     const top = 15;
     const bottom = 35;
 
+    container.append(measurementRangeControl(
+        dashboardShowMeasurementRange,
+        checked => {
+            dashboardShowMeasurementRange = checked;
+            renderWaterChart(points, start, end);
+        }
+    ));
+
     const maximum = Math.max(
         21,
-        ...observed.map(p => p.max_in)
+        ...observed.flatMap(p =>
+            dashboardShowMeasurementRange
+                ? [p.average_in, p.max_in]
+                : [p.average_in]
+        ).filter(Number.isFinite)
     );
 
     const x = epoch =>
@@ -462,13 +517,17 @@ function renderWaterChart(points, start, end) {
             (point.start_epoch + point.end_epoch) / 2
         );
 
-        svg.append(svgElement("line", {
-            x1: px, x2: px,
-            y1: y(point.min_in),
-            y2: y(point.max_in),
-            stroke: "#4db6ed",
-            "stroke-opacity": .30
-        }));
+        if (dashboardShowMeasurementRange
+            && Number.isFinite(point.min_in)
+            && Number.isFinite(point.max_in)) {
+            svg.append(svgElement("line", {
+                x1: px, x2: px,
+                y1: y(point.min_in),
+                y2: y(point.max_in),
+                stroke: "#4db6ed",
+                "stroke-opacity": .30
+            }));
+        }
 
         line += `${previous ? "L" : "M"}`
             + `${px} ${y(point.average_in)} `;
@@ -486,12 +545,9 @@ function renderWaterChart(points, start, end) {
     for (let i = 0; i <= 7; i++) {
         const epoch = start + (end - start) * i / 7;
 
-        const label = new Date(epoch * 1000)
-            .toLocaleDateString("en-US", {
-                timeZone: LOCAL_ZONE,
-                month: "short",
-                day: "numeric"
-            });
+        const label = graphDateLabel(
+            epoch, end - start
+        );
 
         svg.append(svgElement("text", {
             x: x(epoch),
@@ -528,7 +584,7 @@ async function refreshWaterHistory() {
         setText("water-chart-status",
             `${count} of ${result.points.length} `
             + "buckets contain valid observations. "
-            + "Line: average; range: minimum and maximum."
+            + "Line: average; optional range: minimum and maximum."
         );
 
     } catch {
