@@ -1,5 +1,7 @@
 """Accelerated historical water queries."""
 
+from monitor.summary.source_validation import source_matches
+
 import sqlite3
 import time
 
@@ -265,6 +267,13 @@ def query_optimized_water(
             if not compatible(db):
                 return fallback()
 
+            metadata = dict(db.execute(
+                "SELECT key,value FROM summary_metadata"
+            ))
+
+            if not source_matches(database, metadata):
+                return fallback()
+
             if not complete_coverage(db, start, end):
                 return fallback()
 
@@ -301,6 +310,9 @@ def query_optimized_water(
                     ))
 
                 check_deadline(deadline)
+
+                if not source_matches(database, metadata):
+                    return fallback()
 
                 return points, "persistent_summaries"
 

@@ -186,15 +186,19 @@ class HistoryWeatherTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_environment_quality_rejected(self):
+    def test_environment_quality_invalid_rejected(self):
         response = self.client.get(
             "/api/v1/environment"
             "?start=2025-01-01T00:00:00Z"
             "&end=2025-01-02T00:00:00Z"
-            "&quality=suspect"
+            "&quality=unsupported"
         )
 
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json["error"]["code"],
+            "invalid_parameter",
+        )
 
     def test_pump_missing_parameters(self):
         response = self.client.get(

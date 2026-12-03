@@ -18,7 +18,7 @@ from monitor.queries.database import (
     QueryLimitError,
 )
 
-from monitor.queries.environment import query_environment
+from monitor.summary.environment_reader import query_optimized_environment
 from monitor.app.environment_quality import load_policy
 
 
@@ -71,8 +71,9 @@ def environment():
     policy = load_policy()
 
     try:
-        points = query_environment(
+        points, data_source = query_optimized_environment(
             current_app.config["HISTORICAL_DATABASE"],
+            current_app.config.get("ENVIRONMENT_SUMMARY_DATABASE"),
             options,
             current_app.config["QUERY_TIMEOUT_SECONDS"],
             policy=policy,
@@ -90,7 +91,7 @@ def environment():
         "sensor": "environment",
         "quality": options.quality,
         "quality_policy_version": policy.version,
-        "data_source": "historical_database",
+        "data_source": data_source,
         "start_epoch": options.time_range.start_epoch,
         "end_epoch": options.time_range.end_epoch,
         "resolution": options.resolution,

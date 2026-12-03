@@ -19,7 +19,7 @@ class PumpAPITests(unittest.TestCase):
 
         self.path = Path(directory.name) / "pump.db"
 
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
                 CREATE TABLE reconstruction_runs (
                     id INTEGER PRIMARY KEY,
@@ -28,46 +28,53 @@ class PumpAPITests(unittest.TestCase):
                     completed_at TEXT
                 );
 
-                CREATE TABLE v_pump_activity (
+                CREATE TABLE water_samples (
+                    id INTEGER PRIMARY KEY,
+                    timestamp_utc INTEGER,
+                    time_quality TEXT
+                );
+
+                CREATE TABLE pump_activity (
                     id INTEGER PRIMARY KEY,
                     run_id INTEGER,
-                    recorded_completion_utc INTEGER,
-                    time_quality TEXT,
+                    current_sample_id INTEGER,
                     cycle_count INTEGER,
                     runtime_ms INTEGER,
                     status TEXT,
                     flags_json TEXT
                 );
 
+                CREATE INDEX idx_water_utc_time
+                    ON water_samples(timestamp_utc);
+                CREATE INDEX idx_activity_sample_run_status
+                    ON pump_activity(
+                        current_sample_id, run_id, status
+                    );
+
                 INSERT INTO reconstruction_runs VALUES
                     (1, 'complete', 'test', '2026-01-01'),
                     (2, 'partial', 'test', '2026-01-02'),
                     (3, 'running', 'test', NULL);
 
-                INSERT INTO v_pump_activity VALUES
-                    (1, 1, 100, 'resolved',
-                     999, 999999, 'accepted', '[]'),
+                INSERT INTO water_samples VALUES
+                    (1, 100, 'resolved'),
+                    (2, 100, 'resolved'),
+                    (3, 110, 'resolved'),
+                    (4, 120, 'resolved'),
+                    (5, 130, 'resolved'),
+                    (6, 140, 'resolved'),
+                    (7, NULL, 'ambiguous'),
+                    (8, 100, 'resolved');
 
-                    (2, 2, 100, 'resolved',
-                     1, 6000, 'accepted', '[]'),
-
-                    (3, 2, 110, 'resolved',
-                     2, 14000, 'accepted', '[]'),
-
-                    (4, 2, 120, 'resolved',
-                     4, 28000, 'provisional', '[]'),
-
-                    (5, 2, 130, 'resolved',
-                     5, 35000, 'excluded', '[]'),
-
-                    (6, 2, 140, 'resolved',
-                     1, 8000, 'accepted', '[]'),
-
-                    (7, 2, NULL, 'ambiguous',
-                     1, 7000, 'accepted', '[]'),
-
-                    (8, 3, 100, 'resolved',
-                     888, 888888, 'accepted', '[]');
+                INSERT INTO pump_activity VALUES
+                    (1, 1, 1, 999, 999999, 'accepted', '[]'),
+                    (2, 2, 2, 1, 6000, 'accepted', '[]'),
+                    (3, 2, 3, 2, 14000, 'accepted', '[]'),
+                    (4, 2, 4, 4, 28000, 'provisional', '[]'),
+                    (5, 2, 5, 5, 35000, 'excluded', '[]'),
+                    (6, 2, 6, 1, 8000, 'accepted', '[]'),
+                    (7, 2, 7, 1, 7000, 'accepted', '[]'),
+                    (8, 3, 8, 888, 888888, 'accepted', '[]');
             """)
 
         @contextmanager
@@ -213,7 +220,7 @@ class PumpAPITests(unittest.TestCase):
     def test_zero_accepted_activity(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""
-                DELETE FROM v_pump_activity
+                DELETE FROM pump_activity
                 WHERE status = 'accepted'
             """)
 

@@ -178,9 +178,15 @@ class LiveIdentityTests(unittest.TestCase):
 class MonitorTests(unittest.TestCase):
 
     def setUp(self):
-        self.monitor = DryRunMonitor(
-            Path("/unused"), 300.0
-        )
+        # Use an exactly representable synthetic clock origin.
+        # A real monotonic float can round elapsed boundary times.
+        with patch(
+            "monitor.app.dry_run.time.monotonic",
+            return_value=1000.0,
+        ):
+            self.monitor = DryRunMonitor(
+                Path("/unused"), 300.0
+            )
 
         self.now = self.monitor.started
         self.identity = 0

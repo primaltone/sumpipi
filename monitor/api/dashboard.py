@@ -12,7 +12,9 @@ def create_dashboard():
         "HISTORICAL_DATABASE":
             Path.home() / "data/sumppi.db",
         "SUMMARY_DATABASE":
-            None,
+            Path.home() / "data/sumppi-summary.db",
+        "ENVIRONMENT_SUMMARY_DATABASE":
+            Path.home() / "data/sumppi-environment-summary.db",
         "PUMP_DATABASE":
             Path.home() / "data/sumppi-pump.db",
         "WEATHER_DATABASE":
