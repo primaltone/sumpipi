@@ -183,6 +183,20 @@ def update_water(db):
 
 
 def water_is_current(db):
+    tables = {
+        row[0] for row in db.execute("""
+            SELECT name FROM sqlite_master
+            WHERE type = 'table'
+              AND name IN (
+                  'recent_summary_checkpoint',
+                  'recent_water_summary'
+              )
+        """)
+    }
+
+    if len(tables) != 2:
+        return False
+
     checkpoint = db.execute("""
         SELECT version, last_sample_id
         FROM recent_summary_checkpoint

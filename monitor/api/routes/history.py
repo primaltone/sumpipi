@@ -23,6 +23,15 @@ from monitor.app.environment_quality import load_policy
 
 
 from monitor.summary.pump_reader import query_projection
+from monitor.summary.recent_pump_reader import (
+    merge_recent_activity,
+    merge_recent_statistics,
+)
+from monitor.queries.history_partition import (
+    ARCHIVE_END_EPOCH,
+    remaining_timeout,
+)
+import time
 
 
 blueprint = Blueprint("history", __name__)
@@ -77,6 +86,9 @@ def environment():
             options,
             current_app.config["QUERY_TIMEOUT_SECONDS"],
             policy=policy,
+            recent_database=current_app.config.get(
+                "RECENT_DATABASE"
+            ),
         )
 
     except (
@@ -111,6 +123,10 @@ def pump_activity():
 
     start = options.time_range.start_epoch
     end = options.time_range.end_epoch
+    deadline = time.monotonic() + current_app.config[
+        "QUERY_TIMEOUT_SECONDS"
+    ]
+    recent = current_app.config.get("RECENT_DATABASE")
 
     try:
         with query_connection(
@@ -264,6 +280,18 @@ def pump_activity():
                     finally:
                         cursor.close()
 
+            if recent is not None and end > ARCHIVE_END_EPOCH:
+                points = merge_recent_activity(
+                    recent, points, options, deadline
+                )
+                data_source = (
+                    "unified_history"
+                    if start < ARCHIVE_END_EPOCH
+                    else "recent_database"
+                )
+
+            remaining_timeout(deadline)
+
             for point in points:
                 point["runtime_seconds"] = (
                     point["runtime_ms"] / 1000
@@ -307,6 +335,11 @@ def pump_activity():
 
 @blueprint.get("/api/v1/pump/statistics")
 def pump_statistics():
+    deadline = time.monotonic() + current_app.config[
+        "QUERY_TIMEOUT_SECONDS"
+    ]
+    recent = current_app.config.get("RECENT_DATABASE")
+
     if request.args:
         raise APIError(
             "invalid_parameter",
@@ -359,6 +392,13 @@ def pump_statistics():
                 "cycles": 0,
                 "runtime_ms": 0,
             }
+
+            if recent is not None:
+                totals = merge_recent_statistics(
+                    recent, totals, deadline
+                )
+
+            remaining_timeout(deadline)
 
             accepted = totals.get("accepted", empty)
             provisional = totals.get("provisional", empty)

@@ -6,7 +6,7 @@ import sqlite3
 import time
 
 from contextlib import closing, ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from monitor.app.environment_quality import (
@@ -25,6 +25,10 @@ from monitor.queries.environment import (
 )
 
 from monitor.summary.statistics import Statistics
+from monitor.summary.recent_environment import (
+    environment_is_current,
+    merge_recent_environment,
+)
 
 from monitor.summary.query import (
     check_deadline,
@@ -39,6 +43,7 @@ from monitor.summary.source_validation import source_matches
 from monitor.queries.history_partition import (
     ARCHIVE_END_EPOCH,
     remaining_timeout,
+    query_partitioned_raw,
 )
 
 
@@ -179,6 +184,29 @@ def query_optimized_environment(
 
     policy = policy or load_policy()
     deadline = time.monotonic() + timeout_seconds
+
+    if (
+        recent_database is not None
+        and options.time_range.end_epoch > ARCHIVE_END_EPOCH
+        and options.resolution == "raw"
+    ):
+        points = query_partitioned_raw(
+            database, recent_database, options.time_range,
+            lambda db, interval, limit, timeout:
+                query_environment(
+                    db,
+                    replace(
+                        options,
+                        time_range=interval,
+                        max_points=limit,
+                    ),
+                    timeout,
+                    policy=policy,
+                ),
+            options.max_points,
+            remaining_timeout(deadline),
+        )
+        return points, "unified_history"
 
     if (
         recent_database is not None
@@ -362,6 +390,9 @@ def query_unified_environment(
             recent_database, remaining_timeout(deadline)
         ))
         recent.execute("BEGIN")
+        summaries_current = environment_is_current(
+            recent, policy
+        )
 
         archive = None
         summary_db = None
@@ -481,10 +512,11 @@ def query_unified_environment(
                 position = stop
 
             if right > cutoff:
-                raw_segment(
+                merge_recent_environment(
                     recent, bucket,
                     max(left, cutoff), right,
-                    options.quality, policy, deadline
+                    options.quality, policy, deadline,
+                    summaries_current,
                 )
 
             points.append(format_bucket(

@@ -14,6 +14,8 @@ from monitor.db.incremental import (
     initialize_incremental,
 )
 from monitor.db.sources import SourceChangedError
+from monitor.summary.recent import update_water
+from monitor.summary.recent_environment import update_environment
 from monitor.db.recent_pump import (
     historical_baseline,
     reconstruct_with_recovery,
@@ -189,6 +191,20 @@ def main():
                 print(
                     f"Reconstructed {reconstructed} water records",
                     flush=True
+                )
+
+            if production_recent and not stopped:
+                summaries = update_water(db)
+                print(
+                    f"Updated water summaries: {summaries}",
+                    flush=True,
+                )
+
+            if production_recent and not stopped:
+                summaries = update_environment(db)
+                print(
+                    f"Updated environment summaries: {summaries}",
+                    flush=True,
                 )
 
     print(

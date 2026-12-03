@@ -18,6 +18,10 @@ from monitor.queries.database import (
 
 from monitor.queries.time_range import QueryValidationError
 from monitor.queries.water import query_raw_water
+from monitor.queries.history_partition import (
+    ARCHIVE_END_EPOCH,
+    query_partitioned_raw,
+)
 
 
 from monitor.summary.query import query_optimized_water
@@ -42,18 +46,40 @@ def water():
     data_source = "raw_observations"
 
     try:
+        recent = current_app.config.get("RECENT_DATABASE")
+
         if options.resolution == "raw":
-            points = query_raw_water(
-                database,
-                options.time_range,
-                **kwargs,
-            )
+            if (
+                recent is not None
+                and options.time_range.end_epoch
+                    > ARCHIVE_END_EPOCH
+            ):
+                points = query_partitioned_raw(
+                    database, recent, options.time_range,
+                    lambda db, interval, limit, timeout:
+                        query_raw_water(
+                            db, interval,
+                            quality=options.quality,
+                            max_points=limit,
+                            timeout_seconds=timeout,
+                        ),
+                    options.max_points,
+                    kwargs["timeout_seconds"],
+                )
+                data_source = "unified_history"
+            else:
+                points = query_raw_water(
+                    database,
+                    options.time_range,
+                    **kwargs,
+                )
         else:
             points, data_source = query_optimized_water(
                 database,
                 current_app.config["SUMMARY_DATABASE"],
                 options.time_range,
                 options.bucket_seconds,
+                recent_database=recent,
                 **kwargs,
             )
 

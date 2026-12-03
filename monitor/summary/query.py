@@ -9,6 +9,10 @@ from contextlib import closing, ExitStack
 from pathlib import Path
 
 from monitor.summary.water import WaterSummary
+from monitor.summary.recent import (
+    read_water,
+    water_is_current,
+)
 from monitor.summary.storage import (
     read_summaries,
     SCHEMA_VERSION,
@@ -359,6 +363,49 @@ def query_optimized_water(
         ) from exc
 
 
+def merge_recent_interval(
+    db, start, end, deadline, summaries_current
+):
+    if not summaries_current:
+        return raw_segment(db, start, end, deadline)
+
+    result = WaterSummary()
+    position = start
+
+    while position < end:
+        check_deadline(deadline)
+
+        level = next((
+            size for size in LEVELS
+            if position % size == 0
+            and position + size <= end
+        ), None)
+
+        if level is None:
+            stop = min(end, (position // 60 + 1) * 60)
+            result.merge(raw_segment(
+                db, position, stop, deadline
+            ))
+        else:
+            stop = end // level * level
+
+            for larger in LEVELS:
+                if larger > level:
+                    stop = min(
+                        stop,
+                        (position // larger + 1) * larger,
+                    )
+
+            result.merge(read_water(
+                db, level, position, stop
+            ))
+
+        position = stop
+
+    check_deadline(deadline)
+    return result
+
+
 def query_unified_water(
     database, summary_database, recent_database,
     time_range, seconds, quality, deadline,
@@ -374,6 +421,7 @@ def query_unified_water(
             recent_database, remaining_timeout(deadline)
         ))
         recent.execute("BEGIN")
+        summaries_current = water_is_current(recent)
 
         archive = None
         summary_db = None
@@ -435,9 +483,9 @@ def query_unified_water(
                     ))
 
             if right > cutoff:
-                result.merge(raw_segment(
+                result.merge(merge_recent_interval(
                     recent, max(left, cutoff),
-                    right, deadline
+                    right, deadline, summaries_current
                 ))
 
             points.append(format_bucket(

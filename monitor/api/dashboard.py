@@ -11,6 +11,8 @@ def create_dashboard():
     app = create_app({
         "HISTORICAL_DATABASE":
             Path.home() / "data/sumppi.db",
+        "RECENT_DATABASE":
+            Path.home() / "data/sumppi-recent.db",
         "SUMMARY_DATABASE":
             Path.home() / "data/sumppi-summary.db",
         "ENVIRONMENT_SUMMARY_DATABASE":

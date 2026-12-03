@@ -7,6 +7,7 @@ from monitor.db.initialize import DEVELOPMENT_DATABASE
 
 
 class Config:
+    RECENT_DATABASE = None
     SUMMARY_DATABASE = None
     ENVIRONMENT_SUMMARY_DATABASE = None
     API_VERSION = "v1"
