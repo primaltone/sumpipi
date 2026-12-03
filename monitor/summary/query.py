@@ -5,7 +5,7 @@ from monitor.summary.source_validation import source_matches
 import sqlite3
 import time
 
-from contextlib import closing
+from contextlib import closing, ExitStack
 from pathlib import Path
 
 from monitor.summary.water import WaterSummary
@@ -34,6 +34,11 @@ from monitor.queries.water_aggregate import (
     query_water_aggregate,
 )
 
+
+from monitor.queries.history_partition import (
+    ARCHIVE_END_EPOCH,
+    remaining_timeout,
+)
 
 DAY = 86400
 LEVELS = (86400, 3600, 60)
@@ -227,6 +232,7 @@ def query_optimized_water(
     quality="valid",
     max_points=1000,
     timeout_seconds=5.0,
+    recent_database=None,
 ):
     deadline = time.monotonic() + timeout_seconds
 
@@ -252,6 +258,13 @@ def query_optimized_water(
     if count > max_points:
         raise QueryValidationError(
             "Requested resolution exceeds maximum points."
+        )
+
+    if recent_database is not None and end > ARCHIVE_END_EPOCH:
+        return query_unified_water(
+            database, summary_database, recent_database,
+            time_range, bucket_seconds, quality,
+            deadline,
         )
 
     def fallback():
@@ -344,3 +357,102 @@ def query_optimized_water(
         raise QueryDatabaseError(
             "Historical summary query failed."
         ) from exc
+
+
+def query_unified_water(
+    database, summary_database, recent_database,
+    time_range, seconds, quality, deadline,
+):
+    start = time_range.start_epoch
+    end = time_range.end_epoch
+    first = start // seconds * seconds
+    count = (end - 1) // seconds - first // seconds + 1
+    cutoff = ARCHIVE_END_EPOCH
+
+    with ExitStack() as stack:
+        recent = stack.enter_context(query_connection(
+            recent_database, remaining_timeout(deadline)
+        ))
+        recent.execute("BEGIN")
+
+        archive = None
+        summary_db = None
+        completed = set()
+        metadata = None
+
+        if start < cutoff:
+            archive = stack.enter_context(query_connection(
+                database, remaining_timeout(deadline)
+            ))
+            archive.execute("BEGIN")
+
+            if (
+                seconds >= 60
+                and summary_database is not None
+                and Path(summary_database).is_file()
+            ):
+                candidate = stack.enter_context(
+                    closing(open_readonly(summary_database))
+                )
+                candidate.set_progress_handler(
+                    lambda: int(time.monotonic() >= deadline),
+                    1000,
+                )
+                candidate.execute("BEGIN")
+
+                if compatible(candidate):
+                    metadata = dict(candidate.execute(
+                        "SELECT key,value FROM summary_metadata"
+                    ))
+
+                    if source_matches(database, metadata):
+                        summary_db = candidate
+                        completed = completed_days(
+                            summary_db, start, cutoff
+                        )
+
+        points = []
+
+        for index in range(count):
+            check_deadline(deadline)
+
+            left = max(start, first + index * seconds)
+            right = min(end, first + (index + 1) * seconds)
+
+            result = WaterSummary()
+
+            if left < cutoff:
+                stop = min(right, cutoff)
+
+                if summary_db is not None:
+                    result.merge(merge_interval(
+                        archive, summary_db,
+                        left, stop, deadline, completed
+                    ))
+                else:
+                    result.merge(raw_segment(
+                        archive, left, stop, deadline
+                    ))
+
+            if right > cutoff:
+                result.merge(raw_segment(
+                    recent, max(left, cutoff),
+                    right, deadline
+                ))
+
+            points.append(format_bucket(
+                left, right, result, quality
+            ))
+
+        if summary_db is not None:
+            if not source_matches(database, metadata):
+                raise QueryDatabaseError(
+                    "Historical source changed during query."
+                )
+
+        check_deadline(deadline)
+
+        return points, (
+            "unified_history" if start < cutoff
+            else "recent_database"
+        )

@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 
-from contextlib import closing
+from contextlib import closing, ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
@@ -34,6 +34,12 @@ from monitor.summary.query import (
 )
 
 from monitor.summary.source_validation import source_matches
+
+
+from monitor.queries.history_partition import (
+    ARCHIVE_END_EPOCH,
+    remaining_timeout,
+)
 
 
 def new_bucket():
@@ -168,10 +174,21 @@ def query_optimized_environment(
     options,
     timeout_seconds=5.0,
     policy=None,
+    recent_database=None,
 ):
 
     policy = policy or load_policy()
     deadline = time.monotonic() + timeout_seconds
+
+    if (
+        recent_database is not None
+        and options.time_range.end_epoch > ARCHIVE_END_EPOCH
+        and options.resolution != "raw"
+    ):
+        return query_unified_environment(
+            database, summary_database, recent_database,
+            options, policy, deadline,
+        )
 
     def fallback():
         check_deadline(deadline)
@@ -327,3 +344,162 @@ def query_optimized_environment(
         raise QueryDatabaseError(
             "Environmental summary query failed."
         ) from exc
+
+
+def query_unified_environment(
+    database, summary_database, recent_database,
+    options, policy, deadline,
+):
+    start = options.time_range.start_epoch
+    end = options.time_range.end_epoch
+    seconds = options.bucket_seconds
+    first = start // seconds * seconds
+    count = (end - 1) // seconds - first // seconds + 1
+    cutoff = ARCHIVE_END_EPOCH
+
+    with ExitStack() as stack:
+        recent = stack.enter_context(query_connection(
+            recent_database, remaining_timeout(deadline)
+        ))
+        recent.execute("BEGIN")
+
+        archive = None
+        summary_db = None
+        completed = set()
+        metadata = None
+
+        if start < cutoff:
+            archive = stack.enter_context(query_connection(
+                database, remaining_timeout(deadline)
+            ))
+            archive.execute("BEGIN")
+
+            if (
+                seconds >= 60
+                and summary_database is not None
+                and Path(summary_database).is_file()
+            ):
+                candidate = stack.enter_context(
+                    closing(open_readonly(summary_database))
+                )
+                candidate.set_progress_handler(
+                    lambda: int(time.monotonic() >= deadline),
+                    1000,
+                )
+                candidate.execute("BEGIN")
+
+                metadata = dict(candidate.execute(
+                    "SELECT key,value FROM metadata"
+                ))
+
+                policy_json = json.dumps(
+                    asdict(policy), sort_keys=True
+                )
+
+                if (
+                    candidate.execute(
+                        "PRAGMA user_version"
+                    ).fetchone()[0] == 1
+                    and metadata.get("algorithm_version")
+                        == "1.0.0"
+                    and metadata.get("quality_policy")
+                        == policy_json
+                    and metadata.get("quality_policy_sha256")
+                        == hashlib.sha256(
+                            policy_json.encode()
+                        ).hexdigest()
+                    and source_matches(database, metadata)
+                ):
+                    summary_db = candidate
+
+                    completed = {
+                        row[0] for row in candidate.execute("""
+                            SELECT day_start FROM checkpoints
+                            WHERE day_start >= ?
+                              AND day_start <= ?
+                        """, (
+                            start // DAY * DAY,
+                            (cutoff - 1) // DAY * DAY,
+                        ))
+                    }
+
+        points = []
+
+        for index in range(count):
+            check_deadline(deadline)
+
+            left = max(start, first + index * seconds)
+            right = min(end, first + (index + 1) * seconds)
+            bucket = new_bucket()
+
+            position = left
+            archive_end = min(right, cutoff)
+
+            while position < archive_end:
+                check_deadline(deadline)
+
+                day = position // DAY * DAY
+                boundary = min(archive_end, day + DAY)
+
+                level = next((
+                    size for size in LEVELS
+                    if day in completed
+                    and position % size == 0
+                    and position + size <= boundary
+                ), None)
+
+                if level is None:
+                    stop = (
+                        boundary
+                        if day not in completed
+                        else min(
+                            boundary,
+                            (position // 60 + 1) * 60,
+                        )
+                    )
+
+                    raw_segment(
+                        archive, bucket, position, stop,
+                        options.quality, policy, deadline
+                    )
+                else:
+                    stop = boundary // level * level
+
+                    for larger in LEVELS:
+                        if larger > level:
+                            stop = min(
+                                stop,
+                                (position // larger + 1) * larger,
+                            )
+
+                    summary_segment(
+                        summary_db, bucket, level,
+                        position, stop,
+                        options.quality, deadline
+                    )
+
+                position = stop
+
+            if right > cutoff:
+                raw_segment(
+                    recent, bucket,
+                    max(left, cutoff), right,
+                    options.quality, policy, deadline
+                )
+
+            points.append(format_bucket(
+                bucket, left, right
+            ))
+
+        if summary_db is not None:
+            if not source_matches(database, metadata):
+                raise QueryDatabaseError(
+                    "Historical source changed during query."
+                )
+
+        check_deadline(deadline)
+
+        return points, (
+            "unified_history" if start < cutoff
+            else "recent_database"
+        )
