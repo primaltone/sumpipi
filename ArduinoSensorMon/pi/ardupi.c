@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -38,6 +39,7 @@
 #endif 
 
 #define DISTANCE_INTERVAL	1
+#define DISTANCE_LOG_INTERVAL	5
 #define CURRENT_INTERVAL	1
 #define TEMP_HUMIDITY_INTERVAL	5
 
@@ -201,6 +203,44 @@ int SaveSample(const time_t time, char *buf, unsigned int bufSize, char *basePat
 		close (Output_fd);
 	}
 	return rc;
+}
+
+
+/*
+ * Historical recording is independent of live polling.
+ * Preserve pump counter transitions between periodic records.
+ * Called from the serialized sensor request handler.
+ */
+static void SavePeriodicWaterSample(char *buf, unsigned int size)
+{
+    static int initialized = 0;
+    static time_t last_slot;
+    static unsigned long last_cycles;
+    static unsigned long last_runtime;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        SaveSample(time(NULL), buf, size,
+                   logFolder, DISTANCE_LOG);
+        return;
+    }
+
+    time_t slot = now.tv_sec / DISTANCE_LOG_INTERVAL;
+
+    if (!initialized ||
+        slot != last_slot ||
+        sumpRunCycles != last_cycles ||
+        sumpRunTime_ms != last_runtime) {
+
+        if (SaveSample(time(NULL), buf, size,
+                       logFolder, DISTANCE_LOG) > 0) {
+            initialized = 1;
+            last_slot = slot;
+            last_cycles = sumpRunCycles;
+            last_runtime = sumpRunTime_ms;
+        }
+    }
 }
 
 void err_abort(int status, char* message) {
@@ -400,7 +440,7 @@ int ReadSensorData(int sensorID) {
 					strSize=snprintf(buf,sizeof(buf),"water height: %.2f\" sump run time: %.2fs sump cycles: %lu\n",
 							waterHeight,sumpRunTime_ms/1000.,sumpRunCycles);
 					printSensor("%s",buf);
-					SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
+					SavePeriodicWaterSample(buf,strSize);
 
 					writeToTempFile(buf, LAST_SUMP_DATA_FILE);
 				}	
