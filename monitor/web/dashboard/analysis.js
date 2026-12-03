@@ -977,34 +977,19 @@ async function loadAnalysis() {
 
             const count = result.points.length;
 
-            let note = `${count} returned points`;
+            let note = "";
 
-            if (result.resolution) {
-                note += ` · Resolution: ${result.resolution}`;
-            }
-
-            if (page === "pump") {
-                note += " · Activity assigned to recorded "
-                    + "completion time. Coverage not evaluated.";
-            }
-
-            if (page === "weather") {
-                note += " · Station-reported dates; "
-                    + "end date exclusive.";
-            }
-
-            if (page === "water" || page === "environment") {
-                note += " · Aggregates are sample-weighted.";
-            }
-
-            if (page === "environment") {
-                note += " · Quality policy "
-                    + result.quality_policy_version;
-                note += result.quality === "valid"
-                    ? " · Questionable observations excluded."
-                    : result.quality === "suspect"
-                        ? " · Suspect and invalid observations."
-                        : " · Unfiltered observations.";
+            if (count === 0) {
+                note = "No historical data available.";
+            } else if (page === "pump") {
+                note = "Pump inactivity has not been confirmed "
+                    + "for periods without recorded activity.";
+            } else if (page === "environment") {
+                if (result.quality === "suspect") {
+                    note = "Showing questionable measurements.";
+                } else if (result.quality === "all") {
+                    note = "Includes questionable measurements.";
+                }
             }
 
             setText("analysis-status", note);

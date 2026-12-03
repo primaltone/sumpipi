@@ -274,14 +274,26 @@ async function refreshStatistics() {
                 : "--"
         );
 
-        setText("pump-statistics-source",
-            "Live device counters"
+        const runtimeAvailable =
+            sump.data.pump_runtime_seconds != null
+            && Number.isFinite(runtime)
+            && runtime >= 0;
+
+        setText("lifetime-gallons",
+            runtimeAvailable
+                ? integerString(Math.round(runtime * 34 / 60))
+                : "--"
         );
+
+        setText("pump-statistics-source", "");
+        $("pump-statistics-source").hidden = true;
 
     } catch {
         setText("lifetime-cycles", "--");
         setText("lifetime-hours", "--");
         setText("average-cycle", "--");
+        setText("lifetime-gallons", "--");
+        $("pump-statistics-source").hidden = false;
         setText("pump-statistics-source",
             "Device counters unavailable"
         );
@@ -355,9 +367,8 @@ async function refreshStatistics() {
 
         updateCycleElapsed();
 
-        setText("last-cycle-status",
-            "Live pump cycle history"
-        );
+        setText("last-cycle-status", "");
+        $("last-cycle-status").hidden = true;
 
     } catch {
         lastCycleEpoch = null;
@@ -365,6 +376,7 @@ async function refreshStatistics() {
         setText("last-cycle-time", "--");
         setText("last-cycle-duration", "--");
         setText("last-cycle-gallons", "--");
+        $("last-cycle-status").hidden = false;
         setText("last-cycle-status",
             "Last cycle data unavailable"
         );
@@ -581,15 +593,19 @@ async function refreshWaterHistory() {
             p => p.selected_count > 0
         ).length;
 
-        setText("water-chart-status",
-            `${count} of ${result.points.length} `
-            + "buckets contain valid observations. "
-            + "Line: average; optional range: minimum and maximum."
-        );
+        const message = count === 0
+            ? "No historical water measurements available."
+            : count < result.points.length
+                ? "Some historical measurements are unavailable."
+                : "";
+
+        setText("water-chart-status", message);
+        $("water-chart-status").hidden = !message;
 
     } catch {
         $("water-chart").replaceChildren();
 
+        $("water-chart-status").hidden = false;
         setText("water-chart-status",
             "Historical water data unavailable"
         );
