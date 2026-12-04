@@ -249,11 +249,18 @@
             ));
         }
 
-        const valid = points.filter(
-            p => finite(p.value) && finite(p.x)
+        const series = options.series ?? [{
+            field: "value",
+            color: options.color ?? "#4db6ed"
+        }];
+
+        const values = points.filter(p => finite(p.x)).flatMap(p =>
+            (showRange
+                ? [p.value, p.min, p.max]
+                : series.map(item => p[item.field])).filter(finite)
         );
 
-        if (!valid.length) {
+        if (!values.length) {
             const message = document.createElement("p");
             message.className = "muted";
             message.textContent =
@@ -278,12 +285,6 @@
             xMin + 1,
             options.end
             ?? Math.max(...points.map(p => p.x))
-        );
-
-        const values = valid.flatMap(p =>
-            (showRange
-                ? [p.value, p.min, p.max]
-                : [p.value]).filter(finite)
         );
 
         for (const threshold of options.thresholds ?? []) {
@@ -345,63 +346,80 @@
             }));
         }
 
-        let line = "";
-        let previous = false;
+        if (options.series) {
+            const legend = document.createElement("div");
+            legend.className = "precipitation-legend";
 
-        for (const p of points) {
-
-            if (!finite(p.value)) {
-                previous = false;
-                continue;
+            for (const item of series) {
+                const label = document.createElement("span");
+                const swatch = document.createElement("i");
+                swatch.style.backgroundColor = item.color;
+                label.append(swatch, item.label);
+                legend.append(label);
             }
 
-            const px = x(p.x);
-
-            if (showRange
-                && finite(p.min) && finite(p.max)) {
-                svg.append(svgElement("line", {
-                    x1: px, x2: px,
-                    y1: y(p.min), y2: y(p.max),
-                    stroke: options.color ?? "#4db6ed",
-                    "stroke-opacity": .35
-                }));
-            }
-
-            if (options.bars) {
-                const width = Math.max(
-                    1,
-                    Math.min(
-                        35,
-                        (W - L - R) / points.length * .75
-                    )
-                );
-
-                svg.append(svgElement("rect", {
-                    x: px - width / 2,
-                    y: y(p.value),
-                    width,
-                    height: Math.max(
-                        1, y(yMin) - y(p.value)
-                    ),
-                    fill: options.color ?? "#4db6ed",
-                    opacity: .85
-                }));
-
-            } else {
-                line += `${previous ? "L" : "M"}`
-                    + `${px} ${y(p.value)} `;
-
-                previous = true;
-            }
+            wrapper.append(legend);
         }
 
-        if (!options.bars) {
-            svg.append(svgElement("path", {
-                d: line,
-                fill: "none",
-                stroke: options.color ?? "#4db6ed",
-                "stroke-width": 1.7
-            }));
+        const width = Math.max(1, Math.min(
+            35,
+            (W - L - R) / points.length * .75
+        )) / series.length;
+
+        for (const [index, item] of series.entries()) {
+            let line = "";
+            let previous = false;
+
+            for (const [pointIndex, p] of points.entries()) {
+                const value = p[item.field];
+
+                if (!finite(value) || !finite(p.x)) {
+                    previous = false;
+                    continue;
+                }
+
+                const px = x(p.x);
+
+                if (showRange && finite(p.min) && finite(p.max)) {
+                    svg.append(svgElement("line", {
+                        x1: px, x2: px,
+                        y1: y(p.min), y2: y(p.max),
+                        stroke: item.color,
+                        "stroke-opacity": .35
+                    }));
+                }
+
+                if (options.bars) {
+                    svg.append(svgElement("rect", {
+                        x: px + (index - series.length / 2) * width,
+                        y: y(value),
+                        width,
+                        height: Math.max(1, y(yMin) - y(value)),
+                        fill: item.color,
+                        opacity: .85
+                    }));
+                } else {
+                    line += `${previous ? "L" : "M"}${px} ${y(value)} `;
+
+                    if (options.series && !previous
+                        && !finite(points[pointIndex + 1]?.[item.field])) {
+                        svg.append(svgElement("circle", {
+                            cx: px, cy: y(value), r: 2.5, fill: item.color
+                        }));
+                    }
+
+                    previous = true;
+                }
+            }
+
+            if (!options.bars) {
+                svg.append(svgElement("path", {
+                    d: line,
+                    fill: "none",
+                    stroke: item.color,
+                    "stroke-width": 1.7
+                }));
+            }
         }
 
         for (let i = 0; i <= 5; i++) {
@@ -461,6 +479,18 @@
                 ? new Date(nearest.x * 1000)
                     .toISOString().slice(0, 10)
                 : dateLabel(nearest.x);
+
+            if (options.series) {
+                const measurements = series.map(item => {
+                    const value = nearest[item.field];
+                    const text = nearest[item.trace]
+                        ? "Trace"
+                        : finite(value) ? `${number(value, 2)} ${unit}` : "Missing";
+                    return `${item.label}: ${text}`;
+                });
+                tooltip.textContent = [label, ...measurements].join(" · ");
+                return;
+            }
 
             tooltip.textContent =
                 `${label} · ${title}: `
@@ -712,58 +742,30 @@
         summaryCard("Days with precipitation data",
             precipitation.length);
 
-        plot("Daily precipitation", "in",
-            points.map(p => ({
-                x: p.x,
-                value: p.precipitation_inches
-            })), {
-                minimum: 0,
-                bars: true,
-                ...weatherRange,
-                dateOnly: true
-            });
+        plot("Daily precipitation and snowfall", "in", points, {
+            ...weatherRange,
+            dateOnly: true,
+            minimum: 0,
+            bars: true,
+            series: [
+                {
+                    field: "precipitation_inches",
+                    trace: "precipitation_trace",
+                    label: "Precipitation (liquid equivalent)",
+                    color: "#60a5fa"
+                },
+                {field: "snowfall_inches", label: "Snowfall", color: "#dbeafe"}
+            ]
+        });
 
-        plot("Daily snowfall", "in",
-            points.map(p => ({
-                x: p.x,
-                value: p.snowfall_inches
-            })), {
-                minimum: 0,
-                bars: true,
-                color: "#dbeafe",
-                ...weatherRange,
-                dateOnly: true
-            });
-
-        plot("Snow depth", "in",
-            points.map(p => ({
-                x: p.x,
-                value: p.snow_depth_inches
-            })), {
-                minimum: 0,
-                color: "#a78bfa",
-                ...weatherRange,
-                dateOnly: true
-            });
-
-        plot("Outdoor minimum temperature", "°F",
-            points.map(p => ({
-                x: p.x,
-                value: p.temperature_min_f
-            })), {
-                ...weatherRange,
-                dateOnly: true
-            });
-
-        plot("Outdoor maximum temperature", "°F",
-            points.map(p => ({
-                x: p.x,
-                value: p.temperature_max_f
-            })), {
-                color: "#efb34f",
-                ...weatherRange,
-                dateOnly: true
-            });
+        plot("Outdoor temperature", "°F", points, {
+            ...weatherRange,
+            dateOnly: true,
+            series: [
+                {field: "temperature_min_f", label: "Daily low", color: "#4db6ed"},
+                {field: "temperature_max_f", label: "Daily high", color: "#efb34f"}
+            ]
+        });
     }
 
 
@@ -1121,7 +1123,7 @@ async function loadAnalysis() {
     }
 
     function openPage() {
-        const page = location.hash.slice(1);
+        const page = dashboardPage();
 
         activePage = page;
         requestGeneration++;
@@ -1142,7 +1144,12 @@ async function loadAnalysis() {
         $("resolution-control").hidden = page === "weather";
         $("weather-resolution-control").hidden = page !== "weather";
 
-        $("weather-forecast-panel").hidden = page !== "weather";
+        const forecastPanel = $("weather-forecast-panel");
+        forecastPanel.hidden = page !== "weather";
+        if (location.hash === "#weather-forecast-panel") {
+            forecastPanel.scrollIntoView();
+            forecastPanel.focus({preventScroll: true});
+        }
 
         const saved = pageRanges[page];
 

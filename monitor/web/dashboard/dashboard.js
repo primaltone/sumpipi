@@ -628,10 +628,14 @@ const titles = {
     settings: "Settings"
 };
 
-function navigate() {
+function dashboardPage() {
     const requested = location.hash.slice(1);
-    const page = Object.hasOwn(titles, requested)
-        ? requested : "overview";
+    if (requested === "weather-forecast-panel") return "weather";
+    return Object.hasOwn(titles, requested) ? requested : "overview";
+}
+
+function navigate() {
+    const page = dashboardPage();
 
     $("overview").hidden = page !== "overview";
     $("detail-page").hidden = page === "overview";
