@@ -41,6 +41,7 @@
 #endif 
 
 #define DISTANCE_INTERVAL	1
+#define DISTANCE_LOG_INTERVAL	5
 #define CURRENT_INTERVAL	1
 #define TEMP_HUMIDITY_INTERVAL 60
 #define TEMP_HUMIDITY_RETRY_INTERVAL 5
@@ -545,6 +546,34 @@ static int accumulate_sump_event(uint64_t *cycles,
     return 0;
 }
 
+/* Called by the serialized sensor request handler. */
+static void SavePeriodicWaterSample(char *buf, unsigned int size)
+{
+    static int initialized;
+    static time_t last_slot;
+    static uint64_t last_cycles;
+    static uint64_t last_runtime;
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        SaveSample(time(NULL), buf, size, logFolder, DISTANCE_LOG);
+        return;
+    }
+
+    time_t slot = now.tv_sec / DISTANCE_LOG_INTERVAL;
+    if (initialized && slot == last_slot &&
+        sumpRunCycles == last_cycles && sumpRunTime_ms == last_runtime) {
+        return;
+    }
+
+    if (SaveSample(time(NULL), buf, size, logFolder, DISTANCE_LOG) > 0) {
+        initialized = 1;
+        last_slot = slot;
+        last_cycles = sumpRunCycles;
+        last_runtime = sumpRunTime_ms;
+    }
+}
+
 static int format_sump_record(char *buf,
                               size_t capacity,
                               double waterHeight,
@@ -732,7 +761,7 @@ int ReadSensorData(int sensorID) {
 					    return -1;
 					}
 					printSensor("%s",buf);
-					SaveSample(time(NULL),buf,strSize,logFolder,DISTANCE_LOG);
+					SavePeriodicWaterSample(buf, strSize);
 
 					writeToTempFile(buf, LAST_SUMP_DATA_FILE);
 				}	
