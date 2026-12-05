@@ -81,108 +81,103 @@ function connection(status, message) {
     setText("connection-status", message);
 }
 
-function sensorAge(sensor) {
-    if (!sensor) return "Sensor unavailable";
+const lastGood = {};
 
-    if (sensor.status !== "ok") {
-        return `Sensor status: ${sensor.status}`;
+function retainedReading(key, sensor, values) {
+    const storageKey = `sumppi.last-good.${key}`;
+
+    if (values && Number.isFinite(sensor.age_seconds)) {
+        const sample = {
+            values,
+            readAt: Date.now() - Math.max(0, sensor.age_seconds) * 1000
+        };
+        lastGood[key] = sample;
+
+        try {
+            localStorage.setItem(storageKey, JSON.stringify(sample));
+        } catch {
+            // The current page can still retain the reading.
+        }
+    } else if (!lastGood[key]) {
+        try {
+            const stored = JSON.parse(localStorage.getItem(storageKey));
+            const fieldCount = key === "water" ? 1 : 2;
+            if (Array.isArray(stored?.values)
+                && stored.values.length === fieldCount
+                && stored.values.every(Number.isFinite)
+                && Number.isFinite(stored.readAt)) {
+                lastGood[key] = stored;
+            }
+        } catch {
+            // Storage may be unavailable or contain an invalid entry.
+        }
     }
 
-    if (!Number.isFinite(sensor.age_seconds)) {
-        return "Update time unavailable";
-    }
+    return lastGood[key];
+}
 
-    return `Updated ${Math.max(
-        0, Math.floor(sensor.age_seconds)
-    )} seconds ago`;
+function sensorAge(sample) {
+    if (!sample) return "No good reading available";
+
+    const seconds = Math.max(0, Math.floor((Date.now() - sample.readAt) / 1000));
+    return `Updated ${seconds} seconds ago`;
 }
 
 function renderWater(sensor) {
     const data = sensor?.data;
+    const height = data?.water_height_in ?? data?.height_in ?? data?.water_height;
+    const numeric = Number.isFinite(height);
+    const suspect = sensor?.measurement_quality === "suspect"
+        || (numeric && (height < 0 || height >= 32));
+    const healthy = sensor?.status === "ok" && numeric && !suspect;
+    const usable = (healthy || sensor?.status === "stale") && numeric && !suspect;
+    const sample = retainedReading("water", sensor, usable ? [height] : null);
+    const displayed = sample?.values[0];
 
-    const height = data?.water_height_in
-        ?? data?.height_in
-        ?? data?.water_height;
+    setText("water-height", number(displayed, 2));
+    $("tank-water").style.height = Number.isFinite(displayed)
+        ? `${Math.max(0, Math.min(100, displayed / 21 * 100))}%`
+        : "0%";
 
-    const available =
-        sensor?.status === "ok"
-        && height !== null
-        && height !== undefined
-        && Number.isFinite(Number(height));
-
-    const suspect =
-        sensor?.measurement_quality === "suspect"
-        || Number(height) < 0
-        || Number(height) >= 32;
-
-    setText("water-height",
-        available ? number(height, 2) : "--"
-    );
-
-    $("tank-water").style.height =
-        available && !suspect
-            ? `${Math.max(
-                0, Math.min(100, Number(height) / 21 * 100)
-            )}%`
-            : "0%";
-
-    let message = "Measurement unavailable";
+    let message = "Sensor offline";
     let style = "warning";
 
-    if (available && suspect) {
+    if (sensor?.status === "ok" && suspect) {
         message = "Suspect measurement";
-    } else if (available && Number(height) >= 18) {
+    } else if (healthy && height >= 18) {
         message = "Above critical threshold";
         style = "error";
-    } else if (available && Number(height) >= 14) {
+    } else if (healthy && height >= 14) {
         message = "Above high-water threshold";
-    } else if (available) {
+    } else if (healthy) {
         message = "Below alarm thresholds";
         style = "good";
     }
 
     $("water-status").className = style;
     setText("water-status", message);
-    setText("water-updated", sensorAge(sensor));
+    setText("water-updated", sensorAge(sample));
+    return healthy;
 }
 
 function renderEnvironment(sensor) {
     const data = sensor?.data;
-    const healthy = sensor?.status === "ok";
+    const temperature = data?.temperature_f ?? data?.temperature;
+    const humidity = data?.humidity_percent ?? data?.humidity_pct ?? data?.humidity;
+    const valid = Number.isFinite(temperature) && Number.isFinite(humidity)
+        && humidity >= 0 && humidity <= 100;
+    const healthy = sensor?.status === "ok" && valid;
+    const usable = valid && (healthy || sensor?.status === "stale");
+    const sample = retainedReading("environment", sensor,
+        usable ? [temperature, humidity] : null);
 
-    const temperature =
-        data?.temperature_f ?? data?.temperature;
-
-    const humidity =
-        data?.humidity_percent ?? data?.humidity_pct ?? data?.humidity;
-
-    setText("temperature",
-        healthy ? number(temperature, 1) : "--"
-    );
-
-    setText("humidity",
-        healthy ? number(humidity, 1) : "--"
-    );
-
-    const valid = healthy
-        && temperature !== null
-        && temperature !== undefined
-        && humidity !== null
-        && humidity !== undefined
-        && Number.isFinite(Number(temperature))
-        && Number.isFinite(Number(humidity))
-        && Number(humidity) >= 0
-        && Number(humidity) <= 100;
-
+    setText("temperature", number(sample?.values[0], 1));
+    setText("humidity", number(sample?.values[1], 1));
     $("environment-status").className =
-        valid ? "sensor-status good"
-              : "sensor-status warning";
-
-    setText("environment-status",
-        valid ? "Sensor healthy" : "Sensor unavailable"
-    );
-
-    setText("environment-updated", sensorAge(sensor));
+        healthy ? "sensor-status good" : "sensor-status warning";
+    setText("environment-status", healthy ? "Sensor healthy" : "Sensor offline");
+    setText("environment-updated", sensorAge(sample));
+    return healthy;
 }
 
 let liveBusy = false;
@@ -201,12 +196,9 @@ async function refreshLive() {
         const environment = result.environment
             ?? result.sensors?.environment;
 
-        renderWater(sump);
-        renderEnvironment(environment);
-
-        const healthy =
-            sump?.status === "ok"
-            && environment?.status === "ok";
+        const waterHealthy = renderWater(sump);
+        const environmentHealthy = renderEnvironment(environment);
+        const healthy = waterHealthy && environmentHealthy;
 
         connection(
             healthy ? "ok" : "warning",

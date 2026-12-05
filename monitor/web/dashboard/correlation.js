@@ -91,8 +91,8 @@
         const end = $("correlation-end").value;
         const today = localDate(Date.now() / 1000);
 
-        const enabled =
-            [7, 30, 90, 180].includes(selectedDays);
+        const enabled = Date.parse(end) >
+            Date.parse($("correlation-start").value);
 
         for (const button of document.querySelectorAll(
             "[data-correlation-adjust]"
@@ -125,7 +125,7 @@
 
         setText(
             "correlation-range-mode",
-            enabled
+            selectedDays !== null
                 ? `Range: ${selectedDays} days`
                 : "Custom range"
         );
@@ -818,12 +818,9 @@
         if (action === "previous"
             || action === "next") {
 
-            if (![7, 30, 90, 180]
-                .includes(selectedDays)) return;
-
             if (action === "previous") {
                 setRange(
-                    addDays(start, -selectedDays),
+                    addDays(start, -days),
                     start
                 );
             } else {
@@ -833,13 +830,13 @@
                 if (end >= today) return;
 
                 const proposed =
-                    addDays(end, selectedDays);
+                    addDays(end, days);
 
                 const target =
                     proposed > today ? today : proposed;
 
                 setRange(
-                    addDays(target, -selectedDays),
+                    addDays(target, -days),
                     target
                 );
             }
@@ -859,16 +856,14 @@
         }
 
         if (action === "out") {
+            const extra = Math.min(MAX_DAYS - days, days);
+            if (extra <= 0) return;
+
             selectedDays = null;
-
-            const extra = Math.min(
-                MAX_DAYS - days, days
-            );
-
-            setRange(
-                addDays(start, -Math.floor(extra / 2)),
-                addDays(end, Math.ceil(extra / 2))
-            );
+            const today = localDate(Date.now() / 1000);
+            const proposed = addDays(end, Math.ceil(extra / 2));
+            const target = proposed > today ? today : proposed;
+            setRange(addDays(target, -(days + extra)), target);
         }
 
         load();
@@ -991,10 +986,15 @@
 
     $("correlation-latest")
         .addEventListener("click", () => {
-            if (![7, 30, 90, 180]
-                .includes(selectedDays)) return;
-
-            preset(selectedDays);
+            if (selectedDays === null) {
+                const days = (Date.parse($("correlation-end").value)
+                    - Date.parse($("correlation-start").value)) / (DAY * 1000);
+                if (!Number.isInteger(days) || days < 1) return;
+                const today = localDate(Date.now() / 1000);
+                setRange(addDays(today, -days), today);
+            } else {
+                preset(selectedDays);
+            }
             load();
         });
 

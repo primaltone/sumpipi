@@ -57,7 +57,7 @@
         const duration = end - start;
 
         const enabled =
-            Object.hasOwn(presets, selectedPreset)
+            selectedPreset !== "all"
             && finite(duration)
             && duration > 0;
 
@@ -1075,14 +1075,12 @@ async function loadAnalysis() {
         if (action === "previous"
             || action === "next") {
 
-            if (!Object.hasOwn(
-                presets, selectedPreset
-            )) return;
+            if (selectedPreset === "all") return;
 
-            const step = presets[selectedPreset];
+            const step = duration;
 
             if (action === "previous") {
-                rangeMode = "historical";
+                rangeMode = selectedPreset === "custom" ? "custom" : "historical";
                 setRange(start - step, start);
             } else {
                 if (end >= latestEnd()) return;
@@ -1091,8 +1089,8 @@ async function loadAnalysis() {
                     end + step, latestEnd()
                 );
 
-                rangeMode = target >= latestEnd()
-                    ? "rolling" : "historical";
+                rangeMode = selectedPreset === "custom" ? "custom"
+                    : target >= latestEnd() ? "rolling" : "historical";
                 setRange(target - step, target);
             }
         }
@@ -1113,10 +1111,8 @@ async function loadAnalysis() {
             selectedPreset = "custom";
             rangeMode = "custom";
 
-            setRange(
-                start - duration / 2,
-                end + duration / 2
-            );
+            const target = Math.min(end + duration / 2, latestEnd());
+            setRange(target - duration * 2, target);
         }
 
         loadAnalysis();
@@ -1213,11 +1209,16 @@ async function loadAnalysis() {
     }
 
     $("analysis-latest").addEventListener("click", () => {
-        if (!Object.hasOwn(
-            presets, selectedPreset
-        )) return;
-
-        selectPreset(selectedPreset);
+        if (selectedPreset === "custom") {
+            const duration = inputEpoch("analysis-end") - inputEpoch("analysis-start");
+            if (!finite(duration) || duration <= 0) return;
+            const end = latestEnd();
+            setRange(end - duration, end);
+        } else if (Object.hasOwn(presets, selectedPreset)) {
+            selectPreset(selectedPreset);
+        } else {
+            return;
+        }
         loadAnalysis();
     });
 

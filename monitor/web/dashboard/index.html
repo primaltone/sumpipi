@@ -8,10 +8,10 @@
     <link rel="stylesheet" href="dashboard.css?v=web010a">
     <script src="precipitation.js?v=rel004-presentation1" defer></script>
     <script src="forecast.js?v=rel004-presentation1" defer></script>
-    <script src="dashboard.js?v=weather-layout1" defer></script>
-    <script src="analysis.js?v=weather-layout1" defer></script>
+    <script src="dashboard.js?v=sensor-range1" defer></script>
+    <script src="analysis.js?v=sensor-range1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
-    <script src="correlation.js?v=rel003f4" defer></script>
+    <script src="correlation.js?v=sensor-range1" defer></script>
     <script src="alarms.js?v=alm003d1c" defer></script>
     <script src="owner.js?v=alm003d1c"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
@@ -363,8 +363,8 @@
     <article class="panel analysis-panel">
 
         <div class="forecast-controls">
-            <button data-correlation-adjust="previous">Reverse</button>
-            <button data-correlation-adjust="next">Forward</button>
+            <button data-correlation-adjust="previous" aria-label="Previous range" title="Previous range">‹</button>
+            <button data-correlation-adjust="next" aria-label="Next range" title="Next range">›</button>
 <button id="correlation-latest">Return to latest</button>
 <span class="muted" id="correlation-range-mode"></span>
             <button data-correlation-adjust="in">Zoom in</button>
@@ -471,8 +471,8 @@
                 <h3 id="analysis-chart-title">HISTORICAL DATA</h3>
 
                 <div class="chart-actions">
-                    <button id="analysis-previous">Reverse</button>
-                    <button id="analysis-next">Forward</button>
+                    <button id="analysis-previous" aria-label="Previous range" title="Previous range">‹</button>
+                    <button id="analysis-next" aria-label="Next range" title="Next range">›</button>
 <button id="analysis-latest">Return to latest</button>
 <span class="muted" id="analysis-range-mode"></span>
                     <button id="analysis-zoom-in">Zoom in</button>
