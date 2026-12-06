@@ -768,6 +768,11 @@
                     <label id="month-row" hidden>Day of month
                         <input name="month_day" type="number" min="1" max="31" required>
                     </label>
+                    <details id="alarm-status-preview" hidden>
+                        <summary>Scheduled report preview</summary>
+                        <p id="alarm-status-next"></p>
+                        <article id="alarm-status-body"></article>
+                    </details>
                 </section>
                 <section aria-labelledby="forecast-heading">
                     <h3 id="forecast-heading">Predicted high pump use</h3>
@@ -782,11 +787,6 @@
         </div>
         <p id="alarm-settings-feedback" role="status"></p>
     </form>
-    <details id="alarm-status-preview" hidden>
-        <summary>Scheduled report preview</summary>
-        <p id="alarm-status-next"></p>
-        <article id="alarm-status-body"></article>
-    </details>
 </section>
 
 <article id="alarm-events-content" class="panel" hidden>
