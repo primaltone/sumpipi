@@ -17,7 +17,8 @@ from monitor.notifications.ntfy import NotificationError, load_topic, notify
 
 DATABASE = Path.home() / "data/sumppi-alarms.db"
 DASHBOARD = "http://sumppi.tail78ec15.ts.net/"
-INGEST_GRACE_SECONDS = 120
+PREPARE_LEAD_SECONDS = 120
+REPORT_DATA_LAG_SECONDS = 180
 
 
 def get_json(origin, path):
@@ -122,77 +123,130 @@ def render_report(start, end, get=get_json):
     ))
 
 
+def ensure_delivery_tables(db):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(status_report_deliveries)")}
+    prepared = db.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type='table' AND name='prepared_status_report'
+    """).fetchone()
+    if "data_end_epoch" in columns and prepared:
+        return
+
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS status_report_deliveries (
+                occurrence_epoch INTEGER PRIMARY KEY,
+                start_epoch INTEGER NOT NULL,
+                schedule_revision INTEGER NOT NULL,
+                outcome TEXT NOT NULL CHECK(outcome IN ('attempted', 'sent', 'unconfirmed')),
+                sent_at TEXT,
+                data_end_epoch INTEGER
+            )
+        """)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(status_report_deliveries)")}
+        if "data_end_epoch" not in columns:
+            db.execute("ALTER TABLE status_report_deliveries ADD COLUMN data_end_epoch INTEGER")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS prepared_status_report (
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                occurrence_epoch INTEGER NOT NULL,
+                schedule_revision INTEGER NOT NULL,
+                start_epoch INTEGER NOT NULL,
+                data_end_epoch INTEGER NOT NULL,
+                message TEXT NOT NULL
+            )
+        """)
+
+
+def last_delivery_boundary(db):
+    return db.execute("""
+        SELECT MAX(COALESCE(data_end_epoch, occurrence_epoch))
+        FROM status_report_deliveries WHERE outcome='sent'
+    """).fetchone()[0]
+
+
+def handled(db, settings, due):
+    if settings["cadence"] == "daily":
+        return status_schedule.daily_attempted(db, due.date())
+    return db.execute("""
+        SELECT 1 FROM status_report_deliveries WHERE occurrence_epoch=?
+    """, (int(due.timestamp()),)).fetchone() is not None
+
+
 def run_report(path, now, render=render_report, deliver=notify, check_channel=load_topic):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as db:
         revision, settings, updated = status_schedule.read_settings(db)
         if not settings["enabled"] or not updated:
             return "disabled"
 
-        ready_at = datetime.fromtimestamp(now.timestamp() - INGEST_GRACE_SECONDS, timezone.utc)
-        due = status_schedule.latest_due(settings, ready_at)
-        end = int(due.timestamp())
+        ensure_delivery_tables(db)
         activated = datetime.fromisoformat(updated)
-        daily = settings["cadence"] == "daily"
+        due = status_schedule.latest_due(settings, now)
         same_day_save = (
-            daily
+            settings["cadence"] == "daily"
             and due.date() == activated.astimezone(status_schedule.ZONE).date()
         )
-        if end <= activated.timestamp() and not same_day_save:
-            return "not due"
+        eligible = due.timestamp() > activated.timestamp() or same_day_save
+        already_handled = eligible and handled(db, settings, due)
+        preparing = not eligible or already_handled
+        if preparing:
+            due = status_schedule.next_occurrence(settings, now)
+            if (due.timestamp() - now.timestamp() > PREPARE_LEAD_SECONDS
+                or handled(db, settings, due)):
+                return "already handled" if already_handled else "not due"
 
-        if daily and status_schedule.daily_attempted(db, due.date()):
-            return "already handled"
-
-        with db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS status_report_deliveries (
-                    occurrence_epoch INTEGER PRIMARY KEY,
-                    start_epoch INTEGER NOT NULL,
-                    schedule_revision INTEGER NOT NULL,
-                    outcome TEXT NOT NULL CHECK(outcome IN ('attempted', 'sent', 'unconfirmed')),
-                    sent_at TEXT
-                )
-            """)
-
-        if db.execute("""
-            SELECT 1 FROM status_report_deliveries WHERE occurrence_epoch=?
-        """, (end,)).fetchone():
-            return "already handled"
-
-        previous, = db.execute("""
-            SELECT MAX(occurrence_epoch) FROM status_report_deliveries WHERE outcome='sent'
-        """).fetchone()
+        occurrence = int(due.timestamp())
+        data_end = occurrence - REPORT_DATA_LAG_SECONDS
+        previous = last_delivery_boundary(db)
         if previous is not None:
             start = previous
         else:
             initial = status_schedule.latest_due(settings, activated)
-            if initial.timestamp() >= end:
+            if initial.timestamp() >= occurrence:
                 prior_day = status_schedule.shift_schedule(due.date(), settings, -1)
                 initial = status_schedule.occurrence(prior_day, settings)
-            start = int(initial.timestamp())
-        if start >= end:
+            start = int(initial.timestamp()) - REPORT_DATA_LAG_SECONDS
+        if start >= data_end:
             return "not due"
 
-        message = render(start, end)
-        check_channel("operations")
+        identity = (occurrence, revision, start, data_end)
+        cached = db.execute("""
+            SELECT message FROM prepared_status_report
+            WHERE id=1 AND occurrence_epoch=? AND schedule_revision=?
+              AND start_epoch=? AND data_end_epoch=?
+        """, identity).fetchone()
+        if preparing and cached:
+            return "prepared"
+
+        message = cached[0] if cached else (
+            render(start, data_end) + f"\nPrepared {local_time(now.timestamp())}"
+        )
+        if not preparing:
+            check_channel("operations")
         with db:
             db.execute("BEGIN IMMEDIATE")
             if status_schedule.read_settings(db)[0] != revision:
                 return "settings changed"
-            latest, = db.execute("""
-                SELECT MAX(occurrence_epoch) FROM status_report_deliveries WHERE outcome='sent'
-            """).fetchone()
-            if latest != previous:
+            if last_delivery_boundary(db) != previous:
                 return "delivery boundary changed"
-            if daily and status_schedule.daily_attempted(db, due.date()):
+            if handled(db, settings, due):
                 return "already handled"
+            if preparing:
+                db.execute("""
+                    INSERT OR REPLACE INTO prepared_status_report
+                    (id, occurrence_epoch, schedule_revision, start_epoch, data_end_epoch, message)
+                    VALUES (1, ?, ?, ?, ?, ?)
+                """, (*identity, message))
+                return "prepared"
             claimed = db.execute("""
                 INSERT INTO status_report_deliveries
-                (occurrence_epoch, start_epoch, schedule_revision, outcome)
-                VALUES (?, ?, ?, 'attempted') ON CONFLICT(occurrence_epoch) DO NOTHING
-            """, (end, start, revision)).rowcount
+                (occurrence_epoch, start_epoch, schedule_revision, data_end_epoch, outcome)
+                VALUES (?, ?, ?, ?, 'attempted') ON CONFLICT(occurrence_epoch) DO NOTHING
+            """, (occurrence, start, revision, data_end)).rowcount
             if not claimed:
                 return "already handled"
+            db.execute("DELETE FROM prepared_status_report WHERE occurrence_epoch <= ?", (occurrence,))
 
         # A lost response can mean ntfy already accepted the message.
         # Reserve before sending and never automatically resend that occurrence.
@@ -204,31 +258,32 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
                 db.execute("""
                     UPDATE status_report_deliveries SET outcome='unconfirmed'
                     WHERE occurrence_epoch=?
-                """, (end,))
+                """, (occurrence,))
             return "unconfirmed; this occurrence will not be retried"
 
         with db:
             db.execute("""
                 UPDATE status_report_deliveries SET outcome='sent', sent_at=?
                 WHERE occurrence_epoch=?
-            """, (datetime.now(timezone.utc).isoformat(), end))
+            """, (datetime.now(timezone.utc).isoformat(), occurrence))
         return "sent"
 
 
 def main():
     failed = False
+    # Dispatch a due report before unrelated owner activity delivery.
+    try:
+        print("Status report:", run_report(DATABASE, datetime.now(timezone.utc)))
+    except (OSError, sqlite3.Error, ValueError, NotificationError) as exc:
+        print(f"Status report deferred before completion ({type(exc).__name__})")
+        failed = True
+
     try:
         sent = owner_notices.deliver_pending(DATABASE)
         if sent:
             print(f"Owner activity notices sent: {sent}")
     except (OSError, sqlite3.Error) as exc:
         print(f"Owner activity notices deferred ({type(exc).__name__})")
-        failed = True
-
-    try:
-        print("Status report:", run_report(DATABASE, datetime.now(timezone.utc)))
-    except (OSError, sqlite3.Error, ValueError, NotificationError) as exc:
-        print(f"Status report deferred before completion ({type(exc).__name__})")
         failed = True
 
     if failed:

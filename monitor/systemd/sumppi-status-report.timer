@@ -3,7 +3,7 @@ Description=Check whether a SumpPi status report is due
 
 [Timer]
 OnCalendar=*-*-* *:*:00
-AccuracySec=5s
+AccuracySec=1us
 Persistent=true
 Unit=sumppi-status-report.service
 

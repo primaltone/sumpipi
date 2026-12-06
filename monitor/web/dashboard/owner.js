@@ -580,7 +580,7 @@ window.SumpPiOwner = (() => {
                     ? "Scheduled delivery is enabled." : "Scheduled notifications are disabled.";
                 if (report.due_today) {
                     next.textContent = report.delivery_enabled
-                        ? "Today's report is due. Delivery waits for the recent data import."
+                        ? "Today's report is due. It will be picked up on the next scheduler check."
                         : "Enable delivery and save to start today's report.";
                 } else {
                     const label = report.delivery_enabled

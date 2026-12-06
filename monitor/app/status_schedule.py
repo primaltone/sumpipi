@@ -93,12 +93,17 @@ def latest_due(settings, now):
     return due
 
 
+def next_occurrence(settings, now):
+    now = now.astimezone(ZONE)
+    day = scheduled_day(now.date(), settings)
+    if occurrence(day, settings).timestamp() <= now.timestamp():
+        day = shift_schedule(day, settings, 1)
+    return occurrence(day, settings)
+
+
 def report_period(settings, now=None):
     now = datetime.now(ZONE) if now is None else now.astimezone(ZONE)
     day = now.date()
-    next_day = scheduled_day(day, settings)
-    if occurrence(next_day, settings).timestamp() <= now.timestamp():
-        next_day = shift_schedule(next_day, settings, 1)
 
     if settings["cadence"] == "monthly":
         start_day = shifted_month(day, -1, day.day)
@@ -111,7 +116,7 @@ def report_period(settings, now=None):
         return now.replace(year=target.year, month=target.month, day=target.day, fold=0)
 
     return {
-        "next_occurrence": occurrence(next_day, settings).isoformat(),
+        "next_occurrence": next_occurrence(settings, now).isoformat(),
         "preview_start_epoch": int(same_time(start_day).timestamp()),
         "preview_end_epoch": int(now.timestamp()),
         "comparison_start_epoch": int(same_time(comparison_day).timestamp()),

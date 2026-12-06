@@ -73,16 +73,25 @@ class StatusDeliveryTests(unittest.TestCase):
             )
             self.assertTrue(pending["due_today"])
             self.assertEqual(pending["next_occurrence"], before["next_occurrence"])
-        self.assertEqual(self.tick("2026-01-02T08:03:59-05:00"), "not due")
-        self.assertEqual(self.tick("2026-01-02T08:04:00-05:00"), "sent")
+        self.assertEqual(self.tick("2026-01-02T08:00:19-05:00"), "prepared")
+        self.assertEqual(self.tick("2026-01-02T08:01:59-05:00"), "prepared")
+        self.assertEqual(len(self.intervals), 1)
+        self.assertEqual(self.messages, [])
+
+        def must_not_collect_at_send(start, end):
+            self.fail("A prepared report must dispatch without collecting data again")
+
+        self.assertEqual(self.tick("2026-01-02T08:02:00-05:00",
+                                  render=must_not_collect_at_send), "sent")
+        scheduled = int(datetime.fromisoformat("2026-01-02T08:02:00-05:00").timestamp())
+        self.assertEqual(self.intervals[0][1], scheduled - delivery.REPORT_DATA_LAG_SECONDS)
 
     def test_saving_after_todays_time_keeps_todays_report(self):
         self.settings(changed="2026-01-02T08:01:00-05:00")
-        self.assertEqual(self.tick("2026-01-02T08:01:59-05:00"), "not due")
-        self.assertEqual(self.tick("2026-01-02T08:02:00-05:00"), "sent")
+        self.assertEqual(self.tick("2026-01-02T08:01:01-05:00"), "sent")
         self.assertEqual(self.intervals[0][1]-self.intervals[0][0], 86400)
 
-    def test_close_to_midnight_today_remains_eligible_after_grace(self):
+    def test_late_save_before_midnight_remains_eligible_after_midnight(self):
         self.settings(changed="2026-01-02T23:59:30-05:00", time="23:59")
         self.assertEqual(self.tick("2026-01-03T00:01:00-05:00"), "sent")
 
@@ -121,6 +130,33 @@ class StatusDeliveryTests(unittest.TestCase):
         self.settings(changed="2026-01-01T09:00:00-05:00")
         self.assertEqual(self.tick("2026-01-05T08:05:00-05:00"), "sent")
         self.assertEqual(self.intervals[0][1] - self.intervals[0][0], 4 * 86400)
+
+    def test_prepared_payload_is_discarded_after_schedule_revision_changes(self):
+        self.settings(changed="2026-01-02T07:00:00-05:00")
+        self.assertEqual(self.tick("2026-01-02T07:58:00-05:00"), "prepared")
+        self.settings(changed="2026-01-02T07:59:10-05:00", time="08:05")
+        self.assertEqual(self.tick("2026-01-02T08:00:00-05:00"), "not due")
+        self.assertEqual(self.messages, [])
+        self.assertEqual(self.tick("2026-01-02T08:03:00-05:00"), "prepared")
+        self.assertEqual(self.tick("2026-01-02T08:05:00-05:00"), "sent")
+        self.assertEqual(len(self.intervals), 2)
+
+    def test_legacy_delivery_boundary_migrates_without_losing_activity(self):
+        self.settings()
+        past = int(datetime.fromisoformat("2026-01-02T08:00:00-05:00").timestamp())
+        with closing(self.connect()) as db, db:
+            db.execute("""
+                CREATE TABLE status_report_deliveries (
+                    occurrence_epoch INTEGER PRIMARY KEY, start_epoch INTEGER,
+                    schedule_revision INTEGER, outcome TEXT, sent_at TEXT
+                )
+            """)
+            db.execute("INSERT INTO status_report_deliveries VALUES (?, ?, 1, 'sent', NULL)",
+                       (past, past-86400))
+        self.assertEqual(self.tick("2026-01-03T07:58:00-05:00"), "prepared")
+        self.assertEqual(self.tick("2026-01-03T08:00:00-05:00"), "sent")
+        self.assertEqual(self.intervals[0][0], past)
+        self.assertEqual(self.intervals[0][1], past+86400-delivery.REPORT_DATA_LAG_SECONDS)
 
     def test_preflight_failure_can_retry_but_uncertain_delivery_cannot(self):
         self.settings()
