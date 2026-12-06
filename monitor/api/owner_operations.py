@@ -13,8 +13,8 @@ from flask import (
     Blueprint, current_app, jsonify, request
 )
 
-from monitor.app import incidents, status_schedule
-from monitor.api.security import require_owner, error
+from monitor.app import incidents, owner_notices, status_schedule
+from monitor.api.security import require_owner, error, owner_mode
 
 
 blueprint = Blueprint(
@@ -315,7 +315,7 @@ def silence_status(incident_id):
 
 
 @blueprint.route("/status-report", methods=["GET", "PUT"])
-@require_owner
+@require_owner(public=True)
 def status_report():
     if request.method == "PUT":
         payload = request.get_json(silent=True)
@@ -343,6 +343,7 @@ def status_report():
                         "Settings changed. Reopen the report and try again.", 409,
                     )
                 if settings != payload["settings"]:
+                    previous = settings
                     settings = payload["settings"]
                     db.execute("""
                         CREATE TABLE IF NOT EXISTS status_report_settings_history (
@@ -359,6 +360,7 @@ def status_report():
                         incidents.timestamp(), "owner",
                         json.dumps(settings, sort_keys=True),
                     )).lastrowid
+                    owner_notices.settings_change(db, previous, settings, owner_mode())
 
             latest_delivery = None
             if db.execute("""

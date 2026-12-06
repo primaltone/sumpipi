@@ -11,7 +11,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from monitor.app import status_schedule
+from monitor.app import owner_notices, status_schedule
 from monitor.notifications.ntfy import NotificationError, load_topic, notify
 
 
@@ -183,7 +183,7 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
         # Reserve before sending and never automatically resend that occurrence.
         try:
             deliver(message, title="SumpPi status report", channel="operations",
-                    priority="default", attempts=1)
+                    priority="default", attempts=1, timeout=5)
         except NotificationError:
             with db:
                 db.execute("""
@@ -201,11 +201,23 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
 
 
 def main():
+    failed = False
+    try:
+        sent = owner_notices.deliver_pending(DATABASE)
+        if sent:
+            print(f"Owner activity notices sent: {sent}")
+    except (OSError, sqlite3.Error) as exc:
+        print(f"Owner activity notices deferred ({type(exc).__name__})")
+        failed = True
+
     try:
         print("Status report:", run_report(DATABASE, datetime.now(timezone.utc)))
     except (OSError, sqlite3.Error, ValueError, NotificationError) as exc:
         print(f"Status report deferred before completion ({type(exc).__name__})")
-        raise SystemExit(1) from None
+        failed = True
+
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

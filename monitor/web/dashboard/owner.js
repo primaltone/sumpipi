@@ -168,7 +168,6 @@ window.SumpPiOwner = (() => {
         password.setAttribute("aria-label", "Owner password");
 
         const form = node("form");
-
         const submit = node("button", "Sign in");
         submit.type = "submit";
 
@@ -182,7 +181,7 @@ window.SumpPiOwner = (() => {
 
             run(async () => {
                 if (location.protocol !== "https:") {
-                    throw new Error("Private HTTPS required.");
+                    throw new Error("HTTPS required.");
                 }
 
                 await request("/auth/login", "POST", {

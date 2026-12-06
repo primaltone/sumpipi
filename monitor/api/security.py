@@ -4,6 +4,7 @@ import functools
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -11,13 +12,17 @@ import time
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import (
     Blueprint, current_app, jsonify,
-    request, session
+    has_request_context, request, session
 )
 
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash
+
+from monitor.app import owner_notices
 
 
 blueprint = Blueprint(
@@ -26,6 +31,8 @@ blueprint = Blueprint(
 )
 
 SESSION_HOURS = 8
+PUBLIC_SESSION_SECONDS = 3600
+PUBLIC_TRANSPORT_HEADER = "X-SumpPi-Owner-Transport"
 LOGIN_WINDOW_SECONDS = 900
 MAX_FAILED_LOGINS = 5
 
@@ -48,6 +55,30 @@ def error(code, message, status):
     }), status
 
 
+class OwnerSessionInterface(SecureCookieSessionInterface):
+    def get_cookie_name(self, app):
+        if has_request_context() and owner_mode() == "public":
+            return "__Secure-sumppi_public_owner"
+        return super().get_cookie_name(app)
+
+
+def public_config(config, private_origin):
+    public = config.get("public_owner")
+    if public is None:
+        return None
+    try:
+        origin = public["origin"]
+        parts = urlsplit(origin)
+        if (parts.scheme != "https" or not parts.hostname
+            or not re.fullmatch(r"[a-z0-9.-]+", parts.hostname)
+            or origin != f"https://{parts.hostname}"
+            or origin == private_origin):
+            raise ValueError("Invalid public owner origin")
+        return origin
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def initialize_database(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +94,12 @@ def initialize_database(path):
 
     with closing(sqlite3.connect(path)) as db:
         with db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS public_login_failures (
+                    id INTEGER PRIMARY KEY,
+                    attempted_at REAL NOT NULL
+                )
+            """)
             db.execute("""
                 CREATE TABLE IF NOT EXISTS owner_sessions (
                     token TEXT PRIMARY KEY,
@@ -80,6 +117,7 @@ def install(app, config_path=CONFIG_PATH,
         OWNER_AUTH_ENABLED=False,
         OWNER_PASSWORD_HASH=None,
         OWNER_ORIGIN=None,
+        PUBLIC_OWNER_ORIGIN=None,
         OWNER_AUTH_DATABASE=str(database_path),
         SESSION_COOKIE_NAME="sumppi_owner",
         SESSION_COOKIE_SECURE=True,
@@ -92,6 +130,7 @@ def install(app, config_path=CONFIG_PATH,
         SESSION_REFRESH_EACH_REQUEST=False,
     )
 
+    app.session_interface = OwnerSessionInterface()
     config_path = Path(config_path)
 
     if config_path.exists():
@@ -119,12 +158,16 @@ def install(app, config_path=CONFIG_PATH,
             if "/" in origin[len("https://"):]:
                 raise ValueError("Invalid owner origin")
 
+            public_origin = public_config(config, origin)
+            if "public_owner" in config and public_origin is None:
+                app.logger.warning("Public owner authentication disabled: invalid configuration.")
             initialize_database(database_path)
 
             app.config.update(
                 SECRET_KEY=secret_key,
                 OWNER_PASSWORD_HASH=password_hash,
                 OWNER_ORIGIN=origin,
+                PUBLIC_OWNER_ORIGIN=public_origin,
                 OWNER_AUTH_ENABLED=True,
             )
 
@@ -147,18 +190,27 @@ def install(app, config_path=CONFIG_PATH,
         return response
 
 
+def owner_mode():
+    if not current_app.config["OWNER_AUTH_ENABLED"] or not request.is_secure:
+        return None
+
+    origin = request.host_url.rstrip("/")
+    proxy_mode = request.headers.get(PUBLIC_TRANSPORT_HEADER)
+    if proxy_mode == "public" and origin == current_app.config["PUBLIC_OWNER_ORIGIN"]:
+        return "public"
+    if proxy_mode is None and origin == current_app.config["OWNER_ORIGIN"]:
+        return "private"
+    return None
+
+
 def owner_transport():
-    return (
-        current_app.config["OWNER_AUTH_ENABLED"]
-        and request.is_secure
-        and request.host_url.rstrip("/")
-            == current_app.config["OWNER_ORIGIN"]
-    )
+    return owner_mode() is not None
 
 
-def create_owner_session():
+def create_owner_session(mode):
     token = secrets.token_urlsafe(32)
-    expires = time.time() + SESSION_HOURS * 3600
+    seconds = PUBLIC_SESSION_SECONDS if mode == "public" else SESSION_HOURS * 3600
+    expires = time.time() + seconds
 
     with closing(sqlite3.connect(
         current_app.config["OWNER_AUTH_DATABASE"],
@@ -212,7 +264,8 @@ def owner_session_exists(token):
 
 
 def is_owner():
-    if not owner_transport():
+    mode = owner_mode()
+    if mode is None or session.get("owner_mode", "private") != mode:
         return False
 
     expires = session.get("owner_expires", 0)
@@ -230,7 +283,7 @@ def is_owner():
 def valid_origin():
     return (
         request.headers.get("Origin")
-        == current_app.config["OWNER_ORIGIN"]
+        == request.host_url.rstrip("/")
     )
 
 
@@ -248,8 +301,10 @@ def valid_csrf():
     )
 
 
-def require_owner(function):
-    """Protect every owner-only API operation."""
+def require_owner(function=None, *, public=False):
+    """Protect owner operations, with public access enabled per route."""
+    if function is None:
+        return functools.partial(require_owner, public=public)
 
     @functools.wraps(function)
     def wrapped(*args, **kwargs):
@@ -259,6 +314,9 @@ def require_owner(function):
                 "Owner authentication required.",
                 401,
             )
+
+        if not public and owner_mode() == "public":
+            return error("private_owner_required", "Private owner access required.", 403)
 
         if request.method not in ("GET", "HEAD"):
             if not valid_origin() or not valid_csrf():
@@ -273,11 +331,12 @@ def require_owner(function):
     return wrapped
 
 
-def verify_login(password):
+def verify_login(password, *, public=False):
     """Serialize login attempts across Gunicorn workers."""
 
     path = current_app.config["OWNER_AUTH_DATABASE"]
     now = time.time()
+    failures = "public_login_failures" if public else "login_failures"
 
     with closing(sqlite3.connect(
         path, timeout=5
@@ -286,27 +345,26 @@ def verify_login(password):
         with db:
             db.execute("BEGIN IMMEDIATE")
 
-            db.execute("""
-                DELETE FROM login_failures
+            db.execute(f"""
+                DELETE FROM {failures}
                 WHERE attempted_at <= ?
             """, (now - LOGIN_WINDOW_SECONDS,))
 
-            count = db.execute("""
-                SELECT COUNT(*) FROM login_failures
+            count = db.execute(f"""
+                SELECT COUNT(*) FROM {failures}
             """).fetchone()[0]
 
             if count >= MAX_FAILED_LOGINS:
                 return "limited"
 
             if check_password_hash(
-                current_app.config["OWNER_PASSWORD_HASH"],
-                password,
+                current_app.config["OWNER_PASSWORD_HASH"], password,
             ):
-                db.execute("DELETE FROM login_failures")
+                db.execute(f"DELETE FROM {failures}")
                 return "accepted"
 
-            db.execute("""
-                INSERT INTO login_failures(attempted_at)
+            db.execute(f"""
+                INSERT INTO {failures}(attempted_at)
                 VALUES (?)
             """, (now,))
 
@@ -316,6 +374,7 @@ def verify_login(password):
 @blueprint.get("/status")
 def status():
     owner = is_owner()
+    private_owner = owner and owner_mode() == "private"
 
     return jsonify({
         "schema_version": 1,
@@ -326,9 +385,9 @@ def status():
         ),
         "permissions": {
             "view_dashboard": True,
-            "acknowledge_incidents": owner,
-            "silence_reminders": owner,
-            "add_incident_notes": owner,
+            "acknowledge_incidents": private_owner,
+            "silence_reminders": private_owner,
+            "add_incident_notes": private_owner,
             "change_operational_settings": False,
             "configure_status_report": owner,
         },
@@ -337,7 +396,8 @@ def status():
 
 @blueprint.post("/login")
 def login():
-    if not owner_transport():
+    mode = owner_mode()
+    if mode is None:
         return error(
             "login_unavailable",
             "Owner login is unavailable on this connection.",
@@ -378,7 +438,7 @@ def login():
         )
 
     try:
-        result = verify_login(password)
+        result = verify_login(password, public=mode == "public")
     except (sqlite3.Error, ValueError, OSError):
         return error(
             "authentication_unavailable",
@@ -408,7 +468,15 @@ def login():
 
     try:
         revoke_owner_session(session.get("owner_session"))
-        token, expires = create_owner_session()
+        token, expires = create_owner_session(mode)
+        if mode == "public":
+            try:
+                owner_notices.public_sign_in(current_app.config.get(
+                    "ALARM_DATABASE", owner_notices.DATABASE,
+                ))
+            except (sqlite3.Error, OSError):
+                revoke_owner_session(token)
+                raise
     except (sqlite3.Error, OSError):
         return error(
             "authentication_unavailable",
@@ -420,6 +488,7 @@ def login():
     session.permanent = True
 
     session["role"] = "owner"
+    session["owner_mode"] = mode
     session["owner_session"] = token
     session["owner_expires"] = expires
     session["csrf_token"] = secrets.token_urlsafe(32)
@@ -433,7 +502,7 @@ def login():
 
 
 @blueprint.post("/logout")
-@require_owner
+@require_owner(public=True)
 def logout():
     try:
         revoke_owner_session(session.get("owner_session"))

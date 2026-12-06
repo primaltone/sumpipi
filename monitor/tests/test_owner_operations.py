@@ -344,6 +344,13 @@ class OwnerOperationTests(unittest.TestCase):
             "SELECT revision, actor FROM status_report_settings_history"
         ).fetchall()
         self.assertEqual([tuple(row) for row in audit], [(1, "owner")])
+        notices = self.monitor.db.execute(
+            "SELECT message FROM owner_activity_notices"
+        ).fetchall()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("Before: weekly", notices[0][0])
+        self.assertIn("After: monthly on day 31", notices[0][0])
+
 
     def test_status_schedule_short_month_and_dst(self):
         defaults = status_schedule.DEFAULT
