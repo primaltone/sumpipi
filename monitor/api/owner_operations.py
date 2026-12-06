@@ -13,7 +13,8 @@ from flask import (
     Blueprint, current_app, jsonify, request
 )
 
-from monitor.app import incidents, owner_notices, status_schedule
+from monitor.app import alarm_settings, incidents, owner_notices, status_schedule
+from monitor.app.alarm_engine import load_config
 from monitor.api.security import require_owner, error, owner_mode
 
 
@@ -314,6 +315,78 @@ def silence_status(incident_id):
         )
 
 
+def write_schedule(db, previous, settings):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS status_report_settings_history (
+            revision INTEGER PRIMARY KEY,
+            updated_at TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            settings_json TEXT NOT NULL
+        )
+    """)
+    revision = db.execute("""
+        INSERT INTO status_report_settings_history
+        (updated_at, actor, settings_json) VALUES (?, ?, ?)
+    """, (
+        incidents.timestamp(), "owner",
+        json.dumps(settings, sort_keys=True),
+    )).lastrowid
+    owner_notices.settings_change(db, previous, settings, owner_mode())
+    return revision
+
+
+@blueprint.put("/alarm-settings")
+@require_owner(public=True)
+def update_alarm_settings():
+    payload = request.get_json(silent=True)
+    try:
+        if not isinstance(payload, dict) or payload.keys() != {
+            "alarm_revision", "alarms", "report_revision", "report",
+        }:
+            raise ValueError("Provide alarm and status report settings and their revisions.")
+        for name in ("alarm_revision", "report_revision"):
+            if type(payload[name]) is not int or payload[name] < 0:
+                raise ValueError("Invalid settings revision.")
+        base = load_config()
+        alarm_settings.validate(payload["alarms"], base)
+        status_schedule.validate(payload["report"])
+        report = {**status_schedule.DEFAULT, **payload["report"]}
+    except ValueError as exc:
+        return error("invalid_alarm_settings", str(exc), 400)
+    except OSError:
+        return error("alarm_settings_unavailable", "Alarm settings unavailable.", 503)
+
+    try:
+        with closing(connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            alarm_revision, previous_alarms = alarm_settings.read(db, base)
+            report_revision, previous_report, _ = status_schedule.read_settings(db)
+            if (alarm_revision, report_revision) != (
+                payload["alarm_revision"], payload["report_revision"],
+            ):
+                return error("alarm_settings_conflict", "Settings changed. Reload before saving.", 409)
+
+            alarms = payload["alarms"]
+            if alarms != previous_alarms:
+                alarm_revision = alarm_settings.write(db, alarms, incidents.timestamp())
+                details = [
+                    f"{key}: {previous_alarms[key]} → {value}"
+                    for key, value in alarms.items() if previous_alarms[key] != value
+                ]
+                owner_notices.enqueue(db, "\n".join([
+                    f"Owner changed alarm settings from the {owner_mode()} dashboard.",
+                    *details,
+                ]))
+            if report != previous_report:
+                report_revision = write_schedule(db, previous_report, report)
+            return jsonify({
+                "schema_version": 1, "alarm_revision": alarm_revision,
+                "alarms": alarms, "report_revision": report_revision, "report": report,
+            })
+    except (sqlite3.Error, OSError, ValueError):
+        return error("alarm_settings_unavailable", "Alarm settings unavailable.", 503)
+
+
 @blueprint.route("/status-report", methods=["GET", "PUT"])
 @require_owner(public=True)
 def status_report():
@@ -345,22 +418,7 @@ def status_report():
                 if settings != payload["settings"]:
                     previous = settings
                     settings = payload["settings"]
-                    db.execute("""
-                        CREATE TABLE IF NOT EXISTS status_report_settings_history (
-                            revision INTEGER PRIMARY KEY,
-                            updated_at TEXT NOT NULL,
-                            actor TEXT NOT NULL,
-                            settings_json TEXT NOT NULL
-                        )
-                    """)
-                    revision = db.execute("""
-                        INSERT INTO status_report_settings_history
-                        (updated_at, actor, settings_json) VALUES (?, ?, ?)
-                    """, (
-                        incidents.timestamp(), "owner",
-                        json.dumps(settings, sort_keys=True),
-                    )).lastrowid
-                    owner_notices.settings_change(db, previous, settings, owner_mode())
+                    revision = write_schedule(db, previous, settings)
 
             latest_delivery = None
             if db.execute("""

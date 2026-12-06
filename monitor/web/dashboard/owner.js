@@ -8,7 +8,7 @@ window.SumpPiOwner = (() => {
     let message;
     let roleLabel;
     let loginButton;
-    let statusReportButton;
+    let updateConfigurationRole = () => {};
     let selected = null;
     let busy = false;
 
@@ -91,7 +91,7 @@ window.SumpPiOwner = (() => {
             auth?.role !== "owner"
                 && auth?.login_available !== true;
 
-        statusReportButton.hidden = !permitted("configure_status_report");
+        updateConfigurationRole();
     }
 
     async function refreshAuth() {
@@ -523,106 +523,178 @@ window.SumpPiOwner = (() => {
         );
     }
 
-    function statusReport() {
-        open("Periodic status report");
+    function initializeConfiguration() {
+        const section = document.getElementById("alarm-configuration");
+        const form = document.getElementById("alarm-settings-form");
+        const fields = document.getElementById("alarm-settings-fields");
+        const action = document.getElementById("alarm-owner-login");
+        const actions = document.getElementById("alarm-settings-actions");
+        const feedback = document.getElementById("alarm-settings-feedback");
+        const mode = document.getElementById("access-mode");
+        const preview = document.getElementById("alarm-status-preview");
+        const previewBody = document.getElementById("alarm-status-body");
+        const next = document.getElementById("alarm-status-next");
+        const controls = form.elements;
+        let loaded = null;
+        let saving = false;
+        let generation = 0;
+        let wasOwner = false;
 
-        run(async () => {
-            let report = await request("/owner/status-report");
+        function updateCadence() {
+            document.getElementById("weekday-row").hidden = controls.cadence.value !== "weekly";
+            document.getElementById("month-row").hidden = controls.cadence.value !== "monthly";
+        }
 
-            function select(options, value) {
-                const control = node("select");
-                for (const [key, title] of options) {
-                    const option = node("option", title);
-                    option.value = key;
-                    control.append(option);
-                }
-                control.value = value;
-                return control;
+        function fill() {
+            if (!loaded) return;
+            for (const [name, value] of Object.entries(loaded.alarms)) {
+                const control = controls.namedItem(name);
+                if (control.type === "checkbox") control.checked = value;
+                else control.value = value;
             }
-
-            function field(title, input) {
-                const label = node("label", title + " ");
-                label.append(input);
-                const row = node("p");
-                row.append(label);
-                return row;
+            for (const [name, value] of Object.entries(loaded.report)) {
+                const control = controls.namedItem(name === "enabled" ? "report_enabled" : name);
+                if (control.type === "checkbox") control.checked = value;
+                else control.value = value;
             }
-
-            const cadence = select([
-                ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"]
-            ], report.settings.cadence);
-            const time = node("input");
-            time.type = "time";
-            time.setAttribute("step", "60");
-            time.value = report.settings.time;
-            const weekday = select(
-                ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-                    .map((day, i) => [i + 1, day]), report.settings.weekday);
-            const monthDay = select(Array.from({length: 31}, (_, i) => [i + 1, i + 1]),
-                report.settings.month_day);
-            const weekdayRow = field("Weekday", weekday);
-            const monthRow = field("Day of month", monthDay);
-            const enabled = node("input");
-            enabled.type = "checkbox";
-            enabled.checked = report.settings.enabled === true;
-            const delivery = node("p");
-            const lastDelivery = node("p");
-            const next = node("p");
-            const preview = node("article");
-
-            function updateCadence() {
-                weekdayRow.hidden = cadence.value !== "weekly";
-                monthRow.hidden = cadence.value !== "monthly";
-            }
-
-            function updateNext() {
-                delivery.textContent = report.delivery_enabled
-                    ? "Scheduled delivery is enabled." : "Scheduled notifications are disabled.";
-                if (report.due_today) {
-                    next.textContent = report.delivery_enabled
-                        ? "Today's report is due. It will be picked up on the next scheduler check."
-                        : "Enable delivery and save to start today's report.";
-                } else {
-                    const label = report.delivery_enabled
-                        ? "Next scheduled report" : "Next scheduled report if enabled";
-                    next.textContent = `${label}: ${reportDate(report.next_occurrence)}`;
-                }
-                const last = report.latest_delivery;
-                lastDelivery.textContent = last?.outcome === "sent" && last.sent_at
-                    ? `Last report sent: ${reportDate(last.sent_at)}`
-                    : last ? "Last scheduled delivery could not be confirmed."
-                        : "No scheduled report sent yet.";
-            }
-
-            cadence.addEventListener("change", updateCadence);
+            controls.critical_water_in.setCustomValidity("");
             updateCadence();
-            updateNext();
+        }
 
-            const form = node("form");
-            const save = node("button", "Save schedule");
-            save.type = "submit";
-            form.append(field("Cadence", cadence), field("Time (Eastern)", time),
-                weekdayRow, monthRow, field("Enable scheduled notifications", enabled), save);
-            form.addEventListener("submit", event => {
-                event.preventDefault();
-                run(async () => {
-                    report = await request("/owner/status-report", "PUT", {
-                        revision: report.revision,
-                        settings: {
-                            cadence: cadence.value, time: time.value,
-                            weekday: Number(weekday.value), month_day: Number(monthDay.value),
-                            enabled: enabled.checked
-                        }
-                    });
-                    updateNext();
-                    message.textContent = "Schedule saved.";
-                    await renderStatusPreview(preview, report);
-                });
-            });
+        updateConfigurationRole = () => {
+            const owner = permitted("configure_alarms");
+            if (wasOwner && !owner) {
+                fill();
+                preview.open = false;
+                previewBody.replaceChildren();
+                next.textContent = "";
+            }
+            wasOwner = owner;
+            action.disabled = auth?.role !== "owner" && auth?.login_available !== true;
+            action.textContent = auth?.role === "owner" ? "Sign out" : "Owner sign in";
+            fields.disabled = !owner || !loaded || saving;
+            actions.hidden = !owner || !loaded;
+            preview.hidden = !permitted("configure_status_report");
+            mode.textContent = owner ? "Owner access"
+                : "Anyone can view these settings. Owner sign in unlocks editing.";
+        };
 
-            body.append(delivery, form, next, lastDelivery, preview);
-            await renderStatusPreview(preview, report);
+        async function loadPage() {
+            const active = location.hash === "#alarm-configuration";
+            section.hidden = !active;
+            const token = ++generation;
+            if (!active) return;
+            document.getElementById("analysis-placeholder").hidden = true;
+            setText("detail-description", "Water alarms, sensor outage alerts and scheduled reports");
+            loaded = null;
+            updateConfigurationRole();
+            feedback.textContent = "Loading settings…";
+            fields.hidden = true;
+            try {
+                const result = await request("/alarms/configuration");
+                if (token !== generation) return;
+                loaded = result;
+                setWaterThresholds(result.alarms);
+                fields.hidden = false;
+                fill();
+                feedback.textContent = "";
+                updateConfigurationRole();
+            } catch (error) {
+                if (token === generation) feedback.textContent = error.message;
+            }
+        }
+
+        async function loadStatusPreview() {
+            next.textContent = "";
+            try {
+                const report = await request("/owner/status-report");
+                if (!permitted("configure_status_report")) return;
+                const schedule = report.due_today
+                    ? (report.delivery_enabled ? "Today's report is due."
+                        : "Enable delivery and save to start today's report.")
+                    : (report.delivery_enabled ? "Next scheduled report: "
+                        : "Next scheduled report if enabled: ") + reportDate(report.next_occurrence);
+                const last = report.latest_delivery;
+                const delivery = last?.outcome === "sent" && last.sent_at
+                    ? "Last report sent: " + reportDate(last.sent_at)
+                    : last ? "Last scheduled delivery could not be confirmed."
+                    : "No scheduled report sent yet.";
+                next.textContent = schedule + " " + delivery;
+                const content = node("div");
+                await renderStatusPreview(content, report);
+                if (permitted("configure_status_report")) {
+                    previewBody.replaceChildren(...content.childNodes);
+                }
+            } catch (error) {
+                if (permitted("configure_status_report")) previewBody.textContent = error.message;
+            }
+        }
+
+        action.addEventListener("click", () => {
+            if (auth?.role === "owner") logout();
+            else login();
         });
+        preview.addEventListener("toggle", () => {
+            if (preview.open && permitted("configure_status_report")) loadStatusPreview();
+        });
+        controls.cadence.addEventListener("change", updateCadence);
+        form.addEventListener("input", () => {
+            controls.critical_water_in.setCustomValidity("");
+            feedback.textContent = "";
+        });
+        document.getElementById("alarm-settings-discard").addEventListener("click", () => {
+            if (saving || !permitted("configure_alarms")) return;
+            fill();
+            feedback.textContent = "Unsaved changes discarded.";
+        });
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (saving || !loaded || !permitted("configure_alarms")) return;
+            if (controls.critical_water_in.valueAsNumber <= controls.high_water_in.valueAsNumber) {
+                controls.critical_water_in.setCustomValidity("Choose a value above the high-water threshold.");
+                controls.critical_water_in.reportValidity();
+                return;
+            }
+            const token = generation;
+            const payload = {
+                alarm_revision: loaded.alarm_revision,
+                report_revision: loaded.report_revision,
+                alarms: {
+                    high_water_in: controls.high_water_in.valueAsNumber,
+                    critical_water_in: controls.critical_water_in.valueAsNumber,
+                    high_enabled: controls.high_enabled.checked,
+                    critical_enabled: controls.critical_enabled.checked,
+                    offline_enabled: controls.offline_enabled.checked,
+                    offline_minutes: controls.offline_minutes.valueAsNumber,
+                },
+                report: {
+                    enabled: controls.report_enabled.checked,
+                    cadence: controls.cadence.value,
+                    time: controls.time.value,
+                    weekday: Number(controls.weekday.value),
+                    month_day: controls.month_day.valueAsNumber,
+                }
+            };
+            saving = true;
+            updateConfigurationRole();
+            try {
+                const result = await request("/owner/alarm-settings", "PUT", payload);
+                setWaterThresholds(result.alarms);
+                if (token === generation) {
+                    loaded = result;
+                    fill();
+                    feedback.textContent = "Settings saved.";
+                    if (preview.open && permitted("configure_status_report")) loadStatusPreview();
+                }
+            } catch (error) {
+                if (token === generation) feedback.textContent = error.message;
+            } finally {
+                saving = false;
+                updateConfigurationRole();
+            }
+        });
+        window.addEventListener("hashchange", loadPage);
+        loadPage();
     }
 
     function initialize() {
@@ -644,10 +716,7 @@ window.SumpPiOwner = (() => {
 
         loginButton.disabled = true;
 
-        statusReportButton = button("Status report", statusReport);
-        statusReportButton.hidden = true;
-
-        toolbar.append(roleLabel, loginButton, statusReportButton);
+        toolbar.append(roleLabel, loginButton);
         panel.prepend(toolbar);
 
         dialog = node("dialog");
@@ -678,6 +747,7 @@ window.SumpPiOwner = (() => {
 
         document.body.append(dialog);
 
+        initializeConfiguration();
         refreshAuth().then(changed);
 
         setInterval(async () => {

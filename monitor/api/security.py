@@ -390,6 +390,7 @@ def status():
             "add_incident_notes": private_owner,
             "change_operational_settings": False,
             "configure_status_report": owner,
+            "configure_alarms": owner,
         },
     })
 

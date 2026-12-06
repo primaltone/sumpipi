@@ -5,15 +5,15 @@
     <meta name="viewport"
           content="width=device-width, initial-scale=1">
     <title>SumpPi — Monitoring Dashboard</title>
-    <link rel="stylesheet" href="dashboard.css?v=chart-selection1">
+    <link rel="stylesheet" href="dashboard.css?v=alarm-configuration1">
     <script src="precipitation.js?v=rel004-presentation1" defer></script>
     <script src="forecast.js?v=rel004-presentation1" defer></script>
-    <script src="dashboard.js?v=chart-selection1" defer></script>
-    <script src="analysis.js?v=chart-selection1" defer></script>
+    <script src="dashboard.js?v=alarm-configuration1" defer></script>
+    <script src="analysis.js?v=alarm-configuration1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
-    <script src="correlation.js?v=chart-selection1" defer></script>
-    <script src="alarms.js?v=alm003d1c" defer></script>
-    <script src="owner.js?v=status-ontime1"></script>
+    <script src="correlation.js?v=alarm-configuration1" defer></script>
+    <script src="alarms.js?v=alarm-configuration1" defer></script>
+    <script src="owner.js?v=alarm-configuration1"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
 .owner-dialog {
@@ -81,6 +81,7 @@
     <a href="#environment">Environment</a>
     <a href="#weather">Weather</a>
     <a href="#correlation">Correlation</a>
+    <a href="#alarm-configuration">Alarm Configuration</a>
     <a href="#events">Events &amp; Maintenance</a>
     <a href="#system">System &amp; Data</a>
     <a href="#settings">Settings</a>
@@ -135,13 +136,13 @@
                 <div class="tank-container">
                     <div class="tank">
                         <div id="tank-water"></div>
-                        <div class="threshold critical"
-                             style="bottom:85.714%">
-                            <span>18"</span>
+                        <div id="tank-critical-threshold" class="threshold critical"
+                             style="bottom:76.190%">
+                            <span>16"</span>
                         </div>
-                        <div class="threshold high"
-                             style="bottom:66.667%">
-                            <span>14"</span>
+                        <div id="tank-high-threshold" class="threshold high"
+                             style="bottom:59.524%">
+                            <span>12.5"</span>
                         </div>
                     </div>
                     <div class="tank-bottom">0"</div>
@@ -158,11 +159,11 @@
                     <p class="muted">21-inch sump depth</p>
                     <div class="legend">
                         <span class="legend-high"></span>
-                        High water: 14"
+                        High water: <span id="legend-high-threshold">12.5"</span>
                     </div>
                     <div class="legend">
                         <span class="legend-critical"></span>
-                        Critical: 18"
+                        Critical: <span id="legend-critical-threshold">16"</span>
                     </div>
                 </div>
             </div>
@@ -590,11 +591,11 @@
             </div>
             <div>
                 <span>High-water threshold</span>
-                <strong>14 in</strong>
+                <strong id="settings-high-threshold">12.5 in</strong>
             </div>
             <div>
                 <span>Critical threshold</span>
-                <strong>18 in</strong>
+                <strong id="settings-critical-threshold">16 in</strong>
             </div>
             <div>
                 <span>Nominal pump flow</span>
@@ -722,6 +723,71 @@
 
 </div>
 
+
+<section id="alarm-configuration" hidden>
+    <div class="panel-heading alarm-settings-heading">
+        <div>
+
+            <p id="access-mode" class="muted">Anyone can view these settings. Owner sign in unlocks editing.</p>
+        </div>
+        <button id="alarm-owner-login" type="button" disabled>Owner sign in</button>
+    </div>
+    <form id="alarm-settings-form">
+        <fieldset id="alarm-settings-fields" disabled>
+            <div class="alarm-settings-list">
+                <section aria-labelledby="water-heading">
+                    <h3 id="water-heading">Water level alarms</h3>
+                    <label class="enable-setting"><input name="high_enabled" type="checkbox"> Enable high-water alert</label>
+                    <label>High-water threshold (in)
+                        <input name="high_water_in" type="number" min="0.5" max="21" step="any" required>
+                    </label>
+                    <label class="enable-setting"><input name="critical_enabled" type="checkbox"> Enable critical water alert</label>
+                    <label>Critical threshold (in)
+                        <input name="critical_water_in" type="number" min="0.5" max="21" step="any" required>
+                    </label>
+                </section>
+                <section aria-labelledby="sensor-heading">
+                    <h3 id="sensor-heading">Temperature and humidity offline alert</h3>
+                    <label class="enable-setting"><input name="offline_enabled" type="checkbox"> Enable temperature and humidity offline alert</label>
+                    <label>Offline before alerting (minutes)
+                        <input name="offline_minutes" type="number" min="10" max="1440" required>
+                    </label>
+                </section>
+                <section aria-labelledby="status-heading">
+                    <h3 id="status-heading">Scheduled status report</h3>
+                    <label class="enable-setting"><input name="report_enabled" type="checkbox"> Enable scheduled status report</label>
+                    <label>Frequency
+                        <select name="cadence"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select>
+                    </label>
+                    <label>Time (Eastern)
+                        <input name="time" type="time" required>
+                    </label>
+                    <label id="weekday-row" hidden>Weekday
+                        <select name="weekday"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="7">Sunday</option></select>
+                    </label>
+                    <label id="month-row" hidden>Day of month
+                        <input name="month_day" type="number" min="1" max="31" required>
+                    </label>
+                </section>
+                <section aria-labelledby="forecast-heading">
+                    <h3 id="forecast-heading">Predicted high pump use</h3>
+                    <label class="enable-setting"><input type="checkbox" disabled aria-describedby="forecast-note"> Enable predicted high pump-use alert</label>
+                    <p id="forecast-note" class="muted">In evaluation</p>
+                </section>
+            </div>
+        </fieldset>
+        <div class="settings-actions" id="alarm-settings-actions" hidden>
+            <button type="submit">Save settings</button>
+            <button type="button" id="alarm-settings-discard">Discard changes</button>
+        </div>
+        <p id="alarm-settings-feedback" role="status"></p>
+    </form>
+    <details id="alarm-status-preview" hidden>
+        <summary>Scheduled report preview</summary>
+        <p id="alarm-status-next"></p>
+        <article id="alarm-status-body"></article>
+    </details>
+</section>
 
 <article id="alarm-events-content" class="panel" hidden>
 

@@ -430,10 +430,7 @@
         }
 
         if (water) {
-            for (const [level, stroke] of [
-                [14, "#efb34f"],
-                [18, "#f16e75"]
-            ]) {
+            for (const {value: level, color: stroke} of waterThresholds()) {
                 svg.append(svgElement("line", {
                     x1: L, x2: W - R,
                     y1: y(level), y2: y(level),
@@ -1044,6 +1041,9 @@
         });
     }
 
+    window.addEventListener("sumppi-thresholds-changed", () => {
+        if (location.hash === "#correlation" && rows.length) render();
+    });
     window.addEventListener("hashchange", open);
 
     open();

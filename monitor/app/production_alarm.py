@@ -14,7 +14,7 @@ from .live_data import read_live_data, DEFAULT_LIVE_DIR
 from .alarm_engine import AlarmEngine, AlarmState, load_config
 from .sensor_quality import SensorQualityEngine, load_quality_config
 from .dry_run import SampleTracker
-from . import incidents, reminder_silence
+from . import alarm_settings, incidents, reminder_silence
 
 from monitor.notifications.ntfy import notify, NotificationError
 
@@ -37,6 +37,8 @@ PRIORITIES = {
     "recovery": "default",
     "sensor_recovery": "default",
     "monitoring_restored": "default",
+    "environment_offline": "high",
+    "environment_restored": "default",
 }
 
 
@@ -95,7 +97,14 @@ class Monitor:
     def __init__(self, database):
         self.db = initialize(database)
 
-        self.alarm = AlarmEngine(load_config())
+        self.base_config = load_config()
+        self.alarm = AlarmEngine(self.base_config)
+        self.settings = alarm_settings.defaults()
+        self.settings_revision = None
+        self.next_settings_read = 0
+        self.environment_offline = False
+        self.environment_bad_since = None
+        self.refresh_settings(time.monotonic())
         self.quality = SensorQualityEngine(
             load_quality_config()
         )
@@ -138,6 +147,8 @@ class Monitor:
                     now - REMINDER_SECONDS
                 )
 
+            self.environment_offline = state.get("environment_offline") is True
+
             self.unavailable = bool(
                 state["monitoring_unavailable"]
             )
@@ -147,6 +158,44 @@ class Monitor:
                     now - REMINDER_SECONDS
                 )
 
+    def refresh_settings(self, now):
+        if now < self.next_settings_read:
+            return
+        self.next_settings_read = now + 5
+        try:
+            revision, settings = alarm_settings.read(self.db, self.base_config)
+            if revision != self.settings_revision:
+                self.alarm.config = alarm_settings.validate(settings, self.base_config)
+                self.alarm.high_enabled = settings["high_enabled"]
+                self.alarm.critical_enabled = settings["critical_enabled"]
+                self.alarm.reset_confirmations()
+                self.settings_revision = revision
+                self.settings = settings
+        except (sqlite3.Error, ValueError) as exc:
+            print(f"Alarm settings read failed: {exc}", flush=True)
+
+    def evaluate_environment(self, sensor, now):
+        if not self.settings["offline_enabled"]:
+            self.environment_bad_since = None
+            self.environment_offline = False
+            return None
+
+        if sensor["status"] == "ok" and sensor["data"] is not None:
+            self.environment_bad_since = None
+            if self.environment_offline:
+                self.environment_offline = False
+                return "environment_restored"
+            return None
+
+        if self.environment_bad_since is None:
+            age = sensor.get("age_seconds") if sensor["status"] == "stale" else None
+            self.environment_bad_since = now - max(0, age or 0)
+        if (not self.environment_offline
+            and now - self.environment_bad_since >= self.settings["offline_minutes"] * 60):
+            self.environment_offline = True
+            return "environment_offline"
+        return None
+
     def snapshot(self):
         return {
             "schema_version": 1,
@@ -154,6 +203,7 @@ class Monitor:
             "sensor_fault": self.quality.fault_active,
             "monitoring_unavailable": self.unavailable,
             "sensor_status": self.status,
+            "environment_offline": self.environment_offline,
             "water_height_in": self.height,
         }
 
@@ -220,6 +270,8 @@ class Monitor:
                     ),
                     "recovery": "Water level recovered",
                     "sensor_recovery": "Water sensor recovered",
+                    "environment_offline": "Temperature and humidity sensor offline",
+                    "environment_restored": "Temperature and humidity sensor readings restored",
                     "reminder": (
                         "Active water alarm: "
                         + self.alarm.state.value
@@ -228,7 +280,7 @@ class Monitor:
 
                 message = messages[event]
 
-                if self.height is not None:
+                if self.height is not None and not event.startswith("environment_"):
                     message += (
                         f". Reported height: "
                         f"{self.height:.2f} inches"
@@ -277,8 +329,13 @@ class Monitor:
         self.incident_peak = None
         self.last_save = time.monotonic()
 
-    def evaluate(self, sensor, now):
+    def evaluate(self, sensor, now, environment=None):
+        self.refresh_settings(now)
         events = []
+        if environment is not None:
+            event = self.evaluate_environment(environment, now)
+            if event:
+                events.append(event)
 
         changed, status = self.tracker.observe(
             sensor, now
@@ -502,7 +559,7 @@ def main():
             data = read_live_data(DEFAULT_LIVE_DIR)
 
             monitor.evaluate(
-                data["sump"], time.monotonic()
+                data["sump"], time.monotonic(), data["environment"]
             )
 
             stopping.wait(POLL_SECONDS)

@@ -593,10 +593,7 @@
             end: result.end_epoch,
             minimum: 0,
             maximum: 21,
-            thresholds: [
-                {value: 14, color: "#efb34f"},
-                {value: 18, color: "#f16e75"}
-            ]
+            thresholds: waterThresholds()
         });
     }
 
@@ -1263,6 +1260,12 @@ async function loadAnalysis() {
         $(id).addEventListener("click", () => adjustRange(action));
     }
 
+    window.addEventListener("sumppi-thresholds-changed", () => {
+        if (activePage !== "water" || renderedPage !== "water" || !lastResult) return;
+        $("analysis-summary").replaceChildren();
+        $("analysis-charts").replaceChildren();
+        renderWaterAnalysis(lastResult);
+    });
     window.addEventListener("hashchange", openPage);
 
     openPage();

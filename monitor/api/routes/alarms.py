@@ -43,6 +43,26 @@ def suppression_available(db):
     """).fetchone() is not None
 
 
+@blueprint.get("/configuration")
+def configuration():
+    """Public settings only. Delivery history and owner data stay private."""
+    from monitor.app import alarm_settings, status_schedule
+
+    try:
+        with closing(connect()) as db, db:
+            alarm_revision, alarms = alarm_settings.read(db)
+            report_revision, report, _ = status_schedule.read_settings(db)
+        return jsonify({
+            "schema_version": 1, "alarm_revision": alarm_revision,
+            "alarms": alarms, "report_revision": report_revision, "report": report,
+        })
+    except (sqlite3.Error, OSError, ValueError):
+        return jsonify({
+            "schema_version": 1,
+            "error": {"message": "Alarm settings unavailable."},
+        }), 503
+
+
 @blueprint.get("/status")
 def status():
 
@@ -101,6 +121,7 @@ def status():
                     int(state["water_alarm"] != "normal")
                     + int(state["sensor_fault"])
                     + int(state["monitoring_unavailable"])
+                    + int(state.get("environment_offline") is True)
                 )
             })
 

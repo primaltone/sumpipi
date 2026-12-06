@@ -64,6 +64,11 @@
             let severity = "normal";
             let headline = "Water alarm monitoring normal";
 
+            if (state.environment_offline) {
+                severity = "warning";
+                headline = "Temperature and humidity sensor offline";
+            }
+
             if (state.sensor_status !== "ok") {
                 severity = "warning";
                 headline = "Water measurement unavailable";

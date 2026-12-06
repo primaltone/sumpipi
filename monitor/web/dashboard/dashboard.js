@@ -4,6 +4,52 @@ const API = "/api/v1";
 const LOCAL_ZONE = "America/New_York";
 const $ = id => document.getElementById(id);
 
+let waterThresholdSettings = {
+    high_water_in: 12.5, critical_water_in: 16,
+    high_enabled: true, critical_enabled: true
+};
+
+function waterThresholds() {
+    return [
+        {value: waterThresholdSettings.high_water_in, color: "#efb34f",
+            enabled: waterThresholdSettings.high_enabled},
+        {value: waterThresholdSettings.critical_water_in, color: "#f16e75",
+            enabled: waterThresholdSettings.critical_enabled}
+    ].filter(threshold => threshold.enabled);
+}
+
+function setWaterThresholds(settings) {
+    if (!Number.isFinite(settings?.high_water_in)
+        || !Number.isFinite(settings?.critical_water_in)) return;
+
+    const changed = Object.keys(waterThresholdSettings).some(
+        key => settings[key] !== waterThresholdSettings[key]);
+    waterThresholdSettings = Object.fromEntries(Object.keys(waterThresholdSettings)
+        .map(key => [key, settings[key]]));
+
+    for (const type of ["high", "critical"]) {
+        const threshold = settings[type + "_water_in"];
+        const enabled = settings[type + "_enabled"];
+        const mark = $("tank-" + type + "-threshold");
+        mark.hidden = !enabled;
+        mark.style.bottom = (threshold / 21 * 100) + "%";
+        mark.firstElementChild.textContent = threshold + '"';
+        setText("legend-" + type + "-threshold", enabled ? threshold + '"' : "Disabled");
+        setText("settings-" + type + "-threshold", threshold + " in" + (enabled ? "" : " (disabled)"));
+    }
+
+    if (changed) window.dispatchEvent(new Event("sumppi-thresholds-changed"));
+}
+
+async function refreshWaterThresholds() {
+    try {
+        const configuration = await api("/alarms/configuration");
+        setWaterThresholds(configuration.alarms);
+    } catch {
+        // Keep the most recently loaded thresholds if the endpoint is unavailable.
+    }
+}
+
 function dashboardPreferences() {
     try {
         return JSON.parse(
@@ -144,10 +190,12 @@ function renderWater(sensor) {
 
     if (sensor?.status === "ok" && suspect) {
         message = "Suspect measurement";
-    } else if (healthy && height >= 18) {
+    } else if (healthy && waterThresholdSettings.critical_enabled
+        && height >= waterThresholdSettings.critical_water_in) {
         message = "Above critical threshold";
         style = "error";
-    } else if (healthy && height >= 14) {
+    } else if (healthy && waterThresholdSettings.high_enabled
+        && height >= waterThresholdSettings.high_water_in) {
         message = "Above high-water threshold";
     } else if (healthy) {
         message = "Below alarm thresholds";
@@ -565,15 +613,13 @@ function renderWaterChart(points, start, end) {
         "aria-label": "Historical water level chart"
     });
 
-    for (const level of [0, 7, 14, 18, 21]) {
+    const thresholdColors = new Map(waterThresholds().map(({value, color}) => [value, color]));
+    for (const level of [...new Set([0, 7, 21, ...thresholdColors.keys()])].sort((a, b) => a - b)) {
         svg.append(svgElement("line", {
             x1: left, x2: width - right,
             y1: y(level), y2: y(level),
-            stroke: level === 18 ? "#f16e75"
-                : level === 14 ? "#efb34f"
-                : "#25354b",
-            "stroke-dasharray":
-                level === 14 || level === 18 ? "5 4" : "0"
+            stroke: thresholdColors.get(level) ?? "#25354b",
+            "stroke-dasharray": thresholdColors.has(level) ? "5 4" : "0"
         }));
 
         svg.append(svgElement("text", {
@@ -694,6 +740,7 @@ const titles = {
     weather: "Weather",
     correlation: "Correlation",
     events: "Events & Maintenance",
+    "alarm-configuration": "Alarm Configuration",
     system: "System & Data",
     settings: "Settings"
 };
@@ -737,6 +784,13 @@ window.addEventListener("hashchange", navigate);
 navigate();
 updateClock();
 
+refreshWaterThresholds();
+window.addEventListener("sumppi-thresholds-changed", () => {
+    if (dashboardPage() === "overview") {
+        refreshWaterHistory();
+        refreshLive();
+    }
+});
 refreshLive();
 refreshStatistics();
 refreshWaterHistory();
@@ -754,3 +808,4 @@ automaticRefresh(refreshLive, 2000);
 automaticRefresh(refreshStatistics, 10000);
 setInterval(refreshWaterHistory, 300000);
 setInterval(refreshForecast, 900000);
+setInterval(refreshWaterThresholds, 60000);

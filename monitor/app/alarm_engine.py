@@ -154,6 +154,8 @@ class AlarmEngine:
     def __init__(self, config=None):
         self.config = config or AlarmConfig()
         self.state = AlarmState.NORMAL
+        self.high_enabled = True
+        self.critical_enabled = True
 
         self.high = Confirmation()
         self.critical = Confirmation()
@@ -251,7 +253,8 @@ class AlarmEngine:
 
         # Critical confirmation takes priority.
         if (
-            self.state != AlarmState.CRITICAL
+            self.critical_enabled
+            and self.state != AlarmState.CRITICAL
             and self.critical.confirmed(
                 cfg.critical_water_samples,
                 cfg.critical_water_seconds,
@@ -266,7 +269,8 @@ class AlarmEngine:
             )
 
         if (
-            self.state == AlarmState.NORMAL
+            self.high_enabled
+            and self.state == AlarmState.NORMAL
             and self.high.confirmed(
                 cfg.high_water_samples,
                 cfg.high_water_seconds,
@@ -298,6 +302,8 @@ class AlarmEngine:
         # confirming that water is still elevated.
         if (
             self.state != AlarmState.NORMAL
+            and (self.critical_enabled if self.state == AlarmState.CRITICAL
+                 else self.high_enabled)
             and self.last_event_time is not None
             and now - self.last_event_time
             >= cfg.repeat_seconds

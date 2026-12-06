@@ -10,6 +10,7 @@ from flask import Flask
 from werkzeug.security import generate_password_hash
 
 from monitor.api import security, owner_operations
+from monitor.api.routes import alarms
 from monitor.app.production_alarm import Monitor
 from monitor.app.alarm_engine import AlarmState
 from monitor.app import status_schedule
@@ -38,6 +39,7 @@ class OwnerOperationTests(unittest.TestCase):
             "password_hash": self.password_hash,
             "secret_key": secrets.token_hex(32),
             "origin": ORIGIN,
+            "public_owner": {"origin": "https://public.example.test"},
         }))
         config.chmod(0o600)
 
@@ -67,6 +69,7 @@ class OwnerOperationTests(unittest.TestCase):
             owner_operations.blueprint
         )
 
+        self.app.register_blueprint(alarms.blueprint)
         self.client = self.app.test_client()
         self.csrf = None
 
@@ -351,6 +354,62 @@ class OwnerOperationTests(unittest.TestCase):
         self.assertIn("Before: weekly", notices[0][0])
         self.assertIn("After: monthly on day 31", notices[0][0])
 
+
+    def test_public_alarm_configuration_and_owner_only_atomic_update(self):
+        public = "https://public.example.test"
+        proxy = {security.PUBLIC_TRANSPORT_HEADER: "public", "Origin": public}
+        url = "/api/v1/alarms/configuration"
+        owner_url = "/api/v1/owner/alarm-settings"
+        original = self.client.get(url, base_url=public, headers=proxy).get_json()
+        self.assertEqual(set(original), {
+            "schema_version", "alarm_revision", "alarms", "report_revision", "report",
+        })
+        self.assertEqual(original["alarms"]["high_water_in"], 12.5)
+        self.assertEqual(original["alarms"]["critical_water_in"], 16.0)
+        self.assertTrue(original["alarms"]["offline_enabled"])
+        payload = {key: value for key, value in original.items() if key != "schema_version"}
+        payload["alarms"]["high_enabled"] = False
+        payload["report"]["enabled"] = True
+        self.assertEqual(self.client.put(owner_url, base_url=public,
+                         headers=proxy, json=payload).status_code, 401)
+        login = self.client.post("/api/v1/auth/login", base_url=public,
+                                 headers=proxy, json={"password": PASSWORD})
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(self.client.put(owner_url, base_url=public,
+                         headers=proxy, json=payload).status_code, 403)
+        headers = {**proxy, "X-CSRF-Token": login.get_json()["csrf_token"]}
+        invalid = {**payload, "alarms": {**payload["alarms"], "critical_water_in": 11}}
+        self.assertEqual(self.client.put(owner_url, base_url=public,
+                         headers=headers, json=invalid).status_code, 400)
+        self.assertEqual(self.client.get(url, base_url=public).get_json()["report_revision"], 0)
+        response = self.client.put(owner_url, base_url=public, headers=headers, json=payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(url, base_url=public).get_json(), response.get_json())
+        self.assertEqual(self.client.put(owner_url, base_url=public,
+                         headers=headers, json=payload).status_code, 409)
+        self.monitor.refresh_settings(self.monitor.next_settings_read)
+        self.assertFalse(self.monitor.alarm.high_enabled)
+        self.assertTrue(self.monitor.alarm.critical_enabled)
+        notices = self.monitor.db.execute(
+            "SELECT message FROM owner_activity_notices ORDER BY id"
+        ).fetchall()
+        self.assertEqual(len(notices), 3)
+        self.assertIn("high_enabled", notices[1][0])
+
+    def test_extended_environment_offline_alert_and_recovery(self):
+        self.monitor.environment_offline = False
+        stale = {"status": "stale", "data": {}, "age_seconds": 3599.0}
+        self.assertIsNone(self.monitor.evaluate_environment(stale, 4000))
+        self.assertEqual(self.monitor.evaluate_environment(stale, 4001), "environment_offline")
+        self.assertIsNone(self.monitor.evaluate_environment(stale, 4100))
+        self.monitor.save(("environment_offline",))
+        database = Path(self.monitor.db.execute("PRAGMA database_list").fetchone()[2])
+        reopened = Monitor(database)
+        self.addCleanup(reopened.db.close)
+        self.assertTrue(reopened.environment_offline)
+        fresh = {"status": "ok", "data": {"temperature_f": 65}}
+        self.assertEqual(self.monitor.evaluate_environment(fresh, 4101), "environment_restored")
+        self.assertIsNone(self.monitor.evaluate_environment(fresh, 4102))
 
     def test_status_schedule_short_month_and_dst(self):
         defaults = status_schedule.DEFAULT

@@ -220,7 +220,7 @@ main {
     font-size: 12px;
 }
 
-.legend span {
+.legend > .legend-high, .legend > .legend-critical {
     width: 14px;
     height: 2px;
 }
@@ -863,4 +863,42 @@ button[data-correlation-days].selected {
 
 .incident-entry[data-severity="recovered"] .incident-state {
     color: #4ade80;
+}
+
+.alarm-settings-heading { margin-bottom: 18px; }
+.alarm-settings-heading p { margin: .45rem 0 0; }
+#alarm-settings-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+#alarm-settings-form { max-width: 760px; }
+.alarm-settings-list section {
+    padding: 16px 0 10px;
+    border-top: 1px solid var(--border);
+}
+.alarm-settings-list h3 { margin: 0 0 8px; }
+.alarm-settings-list label:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    align-items: center;
+    justify-content: space-between;
+    margin-block: 12px;
+}
+.alarm-settings-list input, .alarm-settings-list select {
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid #465b75;
+    padding: 6px 9px;
+    border-radius: 4px;
+}
+.alarm-settings-list :disabled { opacity: 1; color: var(--text); }
+.alarm-settings-list input[type=number] { width: 5rem; }
+#alarm-settings-actions:not([hidden]) { display: flex; gap: 12px; margin-top: 16px; }
+
+.alarm-settings-list label.enable-setting:not([hidden]) {
+    justify-content: flex-start;
+    gap: 9px;
+}
+.enable-setting input[type=checkbox] {
+    width: 1.1rem;
+    height: 1.1rem;
+    accent-color: var(--blue);
 }
