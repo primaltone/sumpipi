@@ -116,3 +116,32 @@ def report_period(settings, now=None):
         "preview_end_epoch": int(now.timestamp()),
         "comparison_start_epoch": int(same_time(comparison_day).timestamp()),
     }
+
+
+def daily_attempted(db, day):
+    if not db.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type='table' AND name='status_report_deliveries'
+    """).fetchone():
+        return False
+
+    start = datetime.combine(day, datetime.min.time(), ZONE)
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time(), ZONE)
+    return db.execute("""
+        SELECT 1 FROM status_report_deliveries
+        WHERE occurrence_epoch >= ? AND occurrence_epoch < ?
+        LIMIT 1
+    """, (int(start.timestamp()), int(end.timestamp()))).fetchone() is not None
+
+
+def owner_report_period(db, settings, now=None):
+    now = datetime.now(ZONE) if now is None else now.astimezone(ZONE)
+    period = report_period(settings, now)
+    if settings["cadence"] == "daily":
+        day = now.date()
+        handled = daily_attempted(db, day)
+        target = occurrence(day + timedelta(days=int(handled)), settings)
+        period["next_occurrence"] = target.isoformat()
+        period["due_today"] = not handled and target.timestamp() <= now.timestamp()
+
+    return period

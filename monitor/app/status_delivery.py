@@ -132,8 +132,16 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
         due = status_schedule.latest_due(settings, ready_at)
         end = int(due.timestamp())
         activated = datetime.fromisoformat(updated)
-        if end <= activated.timestamp():
+        daily = settings["cadence"] == "daily"
+        same_day_save = (
+            daily
+            and due.date() == activated.astimezone(status_schedule.ZONE).date()
+        )
+        if end <= activated.timestamp() and not same_day_save:
             return "not due"
+
+        if daily and status_schedule.daily_attempted(db, due.date()):
+            return "already handled"
 
         with db:
             db.execute("""
@@ -154,9 +162,14 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
         previous, = db.execute("""
             SELECT MAX(occurrence_epoch) FROM status_report_deliveries WHERE outcome='sent'
         """).fetchone()
-        start = previous if previous is not None else int(
-            status_schedule.latest_due(settings, activated).timestamp()
-        )
+        if previous is not None:
+            start = previous
+        else:
+            initial = status_schedule.latest_due(settings, activated)
+            if initial.timestamp() >= end:
+                prior_day = status_schedule.shift_schedule(due.date(), settings, -1)
+                initial = status_schedule.occurrence(prior_day, settings)
+            start = int(initial.timestamp())
         if start >= end:
             return "not due"
 
@@ -171,6 +184,8 @@ def run_report(path, now, render=render_report, deliver=notify, check_channel=lo
             """).fetchone()
             if latest != previous:
                 return "delivery boundary changed"
+            if daily and status_schedule.daily_attempted(db, due.date()):
+                return "already handled"
             claimed = db.execute("""
                 INSERT INTO status_report_deliveries
                 (occurrence_epoch, start_epoch, schedule_revision, outcome)

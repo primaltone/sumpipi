@@ -380,7 +380,7 @@ def status_report():
                 "revision": revision,
                 "settings": settings,
                 "delivery_enabled": settings["enabled"],
-                **status_schedule.report_period(settings),
+                **status_schedule.owner_report_period(db, settings),
             })
 
     except (sqlite3.Error, OSError, ValueError):

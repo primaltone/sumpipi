@@ -60,11 +60,51 @@ class StatusDeliveryTests(unittest.TestCase):
         self.assertEqual(self.tick(stamp), "disabled")
         self.assertEqual(self.messages, [])
 
-    def test_grace_and_no_immediate_send_after_enable(self):
+    def test_daily_schedule_saved_two_minutes_ahead_starts_today(self):
+        self.settings(changed="2026-01-02T08:00:19-05:00", time="08:02")
+        with closing(self.connect()) as db:
+            _, settings, _ = status_schedule.read_settings(db)
+            before = status_schedule.owner_report_period(
+                db, settings, datetime.fromisoformat("2026-01-02T08:00:19-05:00"),
+            )
+            self.assertEqual(before["next_occurrence"], "2026-01-02T08:02:00-05:00")
+            pending = status_schedule.owner_report_period(
+                db, settings, datetime.fromisoformat("2026-01-02T08:02:05-05:00"),
+            )
+            self.assertTrue(pending["due_today"])
+            self.assertEqual(pending["next_occurrence"], before["next_occurrence"])
+        self.assertEqual(self.tick("2026-01-02T08:03:59-05:00"), "not due")
+        self.assertEqual(self.tick("2026-01-02T08:04:00-05:00"), "sent")
+
+    def test_saving_after_todays_time_keeps_todays_report(self):
         self.settings(changed="2026-01-02T08:01:00-05:00")
-        self.assertEqual(self.tick("2026-01-02T08:03:00-05:00"), "not due")
-        self.assertEqual(self.tick("2026-01-03T08:01:59-05:00"), "not due")
-        self.assertEqual(self.tick("2026-01-03T08:02:00-05:00"), "sent")
+        self.assertEqual(self.tick("2026-01-02T08:01:59-05:00"), "not due")
+        self.assertEqual(self.tick("2026-01-02T08:02:00-05:00"), "sent")
+        self.assertEqual(self.intervals[0][1]-self.intervals[0][0], 86400)
+
+    def test_close_to_midnight_today_remains_eligible_after_grace(self):
+        self.settings(changed="2026-01-02T23:59:30-05:00", time="23:59")
+        self.assertEqual(self.tick("2026-01-03T00:01:00-05:00"), "sent")
+
+    def test_rescheduling_after_today_was_attempted_cannot_send_again(self):
+        self.settings()
+        self.assertEqual(self.tick("2026-01-02T08:02:00-05:00"), "sent")
+        self.settings(changed="2026-01-02T08:20:00-05:00", time="09:00")
+        with closing(self.connect()) as db:
+            _, settings, _ = status_schedule.read_settings(db)
+            upcoming = status_schedule.owner_report_period(
+                db, settings, datetime.fromisoformat("2026-01-02T08:20:00-05:00"),
+            )
+            self.assertEqual(upcoming["next_occurrence"], "2026-01-03T09:00:00-05:00")
+            self.assertFalse(upcoming["due_today"])
+        self.assertEqual(self.tick("2026-01-02T09:02:00-05:00"), "already handled")
+        self.assertEqual(len(self.messages), 1)
+        self.assertEqual(self.tick("2026-01-03T09:02:00-05:00"), "sent")
+
+    def test_weekly_save_after_its_time_keeps_existing_eligibility(self):
+        self.settings(changed="2026-01-05T08:01:00-05:00", cadence="weekly")
+        self.assertEqual(self.tick("2026-01-05T08:03:00-05:00"), "not due")
+        self.assertEqual(self.messages, [])
 
     def test_restart_and_catch_up_use_last_successful_boundary(self):
         self.settings()

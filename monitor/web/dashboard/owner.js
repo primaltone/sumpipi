@@ -578,7 +578,15 @@ window.SumpPiOwner = (() => {
             function updateNext() {
                 delivery.textContent = report.delivery_enabled
                     ? "Scheduled delivery is enabled." : "Scheduled notifications are disabled.";
-                next.textContent = `Next schedule occurrence: ${reportDate(report.next_occurrence)}`;
+                if (report.due_today) {
+                    next.textContent = report.delivery_enabled
+                        ? "Today's report is due. Delivery waits for the recent data import."
+                        : "Enable delivery and save to start today's report.";
+                } else {
+                    const label = report.delivery_enabled
+                        ? "Next scheduled report" : "Next scheduled report if enabled";
+                    next.textContent = `${label}: ${reportDate(report.next_occurrence)}`;
+                }
                 const last = report.latest_delivery;
                 lastDelivery.textContent = last?.outcome === "sent" && last.sent_at
                     ? `Last report sent: ${reportDate(last.sent_at)}`
