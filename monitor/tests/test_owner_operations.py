@@ -3,6 +3,7 @@ import secrets
 import tempfile
 import unittest
 
+from datetime import datetime
 from pathlib import Path
 
 from flask import Flask
@@ -11,6 +12,7 @@ from werkzeug.security import generate_password_hash
 from monitor.api import security, owner_operations
 from monitor.app.production_alarm import Monitor
 from monitor.app.alarm_engine import AlarmState
+from monitor.app import status_schedule
 
 
 ORIGIN = "https://sumppi.example.test"
@@ -307,6 +309,58 @@ class OwnerOperationTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+
+    def test_status_schedule_is_private_and_requires_csrf(self):
+        url = "/api/v1/owner/status-report"
+        self.assertEqual(self.client.get(url, base_url=ORIGIN).status_code, 401)
+        self.login()
+        self.assertEqual(self.client.get(url, base_url=ORIGIN).status_code, 200)
+        self.assertEqual(self.client.put(url, base_url=ORIGIN,
+            headers={"Origin": ORIGIN}, json={}).status_code, 403)
+
+    def test_status_schedule_validated_versioned_and_audited(self):
+        self.login()
+        url = "/api/v1/owner/status-report"
+        headers = {"Origin": ORIGIN, "X-CSRF-Token": self.csrf}
+        original = self.client.get(url, base_url=ORIGIN).get_json()
+        self.assertEqual(original["revision"], 0)
+        self.assertFalse(original["delivery_enabled"])
+        settings = {**original["settings"], "cadence": "monthly", "month_day": 31}
+        def save(revision, values):
+            return self.client.put(url, base_url=ORIGIN, headers=headers,
+                json={"revision": revision, "settings": values})
+
+        self.assertEqual(save(0, {**settings, "time": "24:00"}).status_code, 400)
+        self.assertEqual(save(0, {**settings, "weekday": True}).status_code, 400)
+        response = save(0, settings)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["revision"], 1)
+        self.assertFalse(response.get_json()["delivery_enabled"])
+        self.assertEqual(save(0, settings).status_code, 409)
+        self.assertEqual(save(1, settings).get_json()["revision"], 1)
+        self.assertEqual(self.client.get(url, base_url=ORIGIN).get_json()["settings"], settings)
+        audit = self.monitor.db.execute(
+            "SELECT revision, actor FROM status_report_settings_history"
+        ).fetchall()
+        self.assertEqual([tuple(row) for row in audit], [(1, "owner")])
+
+    def test_status_schedule_short_month_and_dst(self):
+        defaults = status_schedule.DEFAULT
+        monthly = {**defaults, "cadence": "monthly", "month_day": 31}
+        spring = {**defaults, "cadence": "daily", "time": "02:30"}
+        fall = {**defaults, "cadence": "daily", "time": "01:30"}
+        for settings, now, due in [
+            (monthly, "2026-02-18T12:00:00-05:00", "2026-02-28T08:00:00-05:00"),
+            (spring, "2026-03-08T00:30:00-05:00", "2026-03-08T03:30:00-04:00"),
+            (fall, "2026-11-01T00:30:00-04:00", "2026-11-01T01:30:00-04:00"),
+            (fall, "2026-11-01T01:10:00-05:00", "2026-11-02T01:30:00-05:00"),
+        ]:
+            with self.subTest(now=now):
+                period = status_schedule.report_period(settings, datetime.fromisoformat(now))
+                self.assertEqual(period["next_occurrence"], due)
+                self.assertLess(period["comparison_start_epoch"], period["preview_start_epoch"])
+                self.assertLess(period["preview_start_epoch"], period["preview_end_epoch"])
 
 
 if __name__ == "__main__":

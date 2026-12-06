@@ -8,6 +8,7 @@ window.SumpPiOwner = (() => {
     let message;
     let roleLabel;
     let loginButton;
+    let statusReportButton;
     let selected = null;
     let busy = false;
 
@@ -89,6 +90,8 @@ window.SumpPiOwner = (() => {
         loginButton.disabled =
             auth?.role !== "owner"
                 && auth?.login_available !== true;
+
+        statusReportButton.hidden = !permitted("configure_status_report");
     }
 
     async function refreshAuth() {
@@ -429,6 +432,180 @@ window.SumpPiOwner = (() => {
         item.append(control);
     }
 
+    function reportDate(value) {
+        return new Date(value).toLocaleString("en-US", {
+            timeZone: "America/New_York",
+            year: "numeric", month: "short", day: "numeric",
+            hour: "numeric", minute: "2-digit", timeZoneName: "short"
+        });
+    }
+
+    function reportActivity(payload) {
+        const rows = payload?.points;
+
+        if (!Array.isArray(rows) || !rows.length) {
+            return "Pump activity unavailable.";
+        }
+
+        const recorded = rows.some(p => p.activity_records > 0
+            || p.cycle_count > 0 || p.runtime_ms > 0);
+        const complete = payload.range_coverage?.coverage_status === "complete";
+
+        if (!recorded && !complete) {
+            return "Pump usage unknown for this interval.";
+        }
+
+        const total = field => rows.reduce((sum, row) =>
+            sum + (Number.isFinite(row[field]) ? row[field] : 0), 0);
+        const totals = `${number(total("cycle_count"), 0)} cycles · `
+            + `${number(total("runtime_seconds") / 60, 1)} min runtime · `
+            + `${number(total("estimated_gallons"), 0)} gal estimated`;
+
+        return complete ? totals : `${totals} recorded · Coverage incomplete`;
+    }
+
+    async function renderStatusPreview(preview, schedule) {
+        const iso = epoch => new Date(epoch * 1000).toISOString().replace(".000", "");
+        const start = schedule.preview_start_epoch;
+        const end = schedule.preview_end_epoch;
+        const history = (a, b) => request("/pump/activity?" + new URLSearchParams({
+            start: iso(a), end: iso(b), resolution: "1d"
+        }));
+
+        preview.textContent = "Loading status preview…";
+
+        const [live, current, previous, alarm, cycle] = (await Promise.allSettled([
+            request("/live"),
+            history(start, end),
+            history(schedule.comparison_start_epoch, start),
+            request("/alarms/status"),
+            fetch("/index.php?last_cycle=1", {
+                cache: "no-store", signal: AbortSignal.timeout(8000)
+            }).then(response => {
+                if (!response.ok) throw new Error("Last cycle unavailable");
+                return response.json();
+            }).then(result => result.last_cycle)
+        ])).map(result => result.value);
+
+        const sensor = (reading, value) => {
+            const age = Number.isFinite(reading?.age_seconds)
+                ? ` · Updated ${Math.max(0, Math.floor(reading.age_seconds))} seconds ago`
+                : "";
+            const status = reading?.measurement_quality === "suspect"
+                ? "suspect" : reading?.status;
+            return value && status === "ok" ? value + age
+                : value && (status === "stale" || status === "suspect")
+                    ? `${value} · ${status}${age}`
+                    : "Unavailable";
+        };
+        const sump = live?.sump;
+        const environment = live?.environment;
+        const height = sump?.data?.water_height_in;
+        const temperature = environment?.data?.temperature_f;
+        const humidity = environment?.data?.humidity_percent;
+
+        preview.replaceChildren(
+            node("h4", "Status preview"),
+            node("p", `Water level: ${sensor(sump, Number.isFinite(height)
+                ? `${number(height, 2)} in` : null)}`),
+            node("p", `Environment: ${sensor(environment,
+                Number.isFinite(temperature) && Number.isFinite(humidity)
+                    ? `${number(temperature, 1)} °F · ${number(humidity, 1)}% humidity`
+                    : null)}`),
+            node("p", "Last cycle: " + (Number.isFinite(cycle?.epoch)
+                && Number.isFinite(cycle?.duration)
+                ? `${reportDate(iso(cycle.epoch))} · ${number(cycle.duration, 1)} s`
+                : "Unavailable")),
+            node("p", "Active alarms: " + (alarm?.status === "ok"
+                && Number.isInteger(alarm.active_alarms) ? alarm.active_alarms : "Unavailable")),
+            node("p", `Preview interval (${reportDate(iso(start))} to ${reportDate(iso(end))}): `
+                + reportActivity(current)),
+            node("p", `Previous equivalent interval: ${reportActivity(previous)}`)
+        );
+    }
+
+    function statusReport() {
+        open("Periodic status report");
+
+        run(async () => {
+            let report = await request("/owner/status-report");
+
+            function select(options, value) {
+                const control = node("select");
+                for (const [key, title] of options) {
+                    const option = node("option", title);
+                    option.value = key;
+                    control.append(option);
+                }
+                control.value = value;
+                return control;
+            }
+
+            function field(title, input) {
+                const label = node("label", title + " ");
+                label.append(input);
+                const row = node("p");
+                row.append(label);
+                return row;
+            }
+
+            const cadence = select([
+                ["daily", "Daily"], ["weekly", "Weekly"], ["monthly", "Monthly"]
+            ], report.settings.cadence);
+            const time = node("input");
+            time.type = "time";
+            time.setAttribute("step", "60");
+            time.value = report.settings.time;
+            const weekday = select(
+                ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+                    .map((day, i) => [i + 1, day]), report.settings.weekday);
+            const monthDay = select(Array.from({length: 31}, (_, i) => [i + 1, i + 1]),
+                report.settings.month_day);
+            const weekdayRow = field("Weekday", weekday);
+            const monthRow = field("Day of month", monthDay);
+            const next = node("p");
+            const preview = node("article");
+
+            function updateCadence() {
+                weekdayRow.hidden = cadence.value !== "weekly";
+                monthRow.hidden = cadence.value !== "monthly";
+            }
+
+            function updateNext() {
+                next.textContent = `Next scheduled time once delivery is enabled: ${reportDate(report.next_occurrence)}`;
+            }
+
+            cadence.addEventListener("change", updateCadence);
+            updateCadence();
+            updateNext();
+
+            const form = node("form");
+            const save = node("button", "Save schedule");
+            save.type = "submit";
+            form.append(field("Cadence", cadence), field("Time (Eastern)", time),
+                weekdayRow, monthRow, save);
+            form.addEventListener("submit", event => {
+                event.preventDefault();
+                run(async () => {
+                    report = await request("/owner/status-report", "PUT", {
+                        revision: report.revision,
+                        settings: {
+                            cadence: cadence.value, time: time.value,
+                            weekday: Number(weekday.value), month_day: Number(monthDay.value)
+                        }
+                    });
+                    updateNext();
+                    message.textContent = "Schedule saved.";
+                    await renderStatusPreview(preview, report);
+                });
+            });
+
+            body.append(node("p", "Preview only. Scheduled notifications are disabled."),
+                form, next, preview);
+            await renderStatusPreview(preview, report);
+        });
+    }
+
     function initialize() {
         const panel = document.getElementById(
             "incident-history-panel"
@@ -448,7 +625,10 @@ window.SumpPiOwner = (() => {
 
         loginButton.disabled = true;
 
-        toolbar.append(roleLabel, loginButton);
+        statusReportButton = button("Status report", statusReport);
+        statusReportButton.hidden = true;
+
+        toolbar.append(roleLabel, loginButton, statusReportButton);
         panel.prepend(toolbar);
 
         dialog = node("dialog");

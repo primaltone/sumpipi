@@ -330,6 +330,7 @@ def status():
             "silence_reminders": owner,
             "add_incident_notes": owner,
             "change_operational_settings": False,
+            "configure_status_report": owner,
         },
     })
 

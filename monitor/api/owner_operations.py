@@ -3,6 +3,7 @@
 These operations do not modify alarm detector state.
 """
 
+import json
 import sqlite3
 
 from contextlib import closing
@@ -12,7 +13,7 @@ from flask import (
     Blueprint, current_app, jsonify, request
 )
 
-from monitor.app import incidents
+from monitor.app import incidents, status_schedule
 from monitor.api.security import require_owner, error
 
 
@@ -310,4 +311,80 @@ def silence_status(incident_id):
         return error(
             "incident_storage_unavailable",
             "Incident storage unavailable.", 503
+        )
+
+
+def status_settings(db):
+    if db.execute("""
+        SELECT 1 FROM sqlite_master
+        WHERE type='table' AND name='status_report_settings_history'
+    """).fetchone():
+        row = db.execute("""
+            SELECT revision, settings_json FROM status_report_settings_history
+            ORDER BY revision DESC LIMIT 1
+        """).fetchone()
+        if row is not None:
+            settings = json.loads(row["settings_json"])
+            status_schedule.validate(settings)
+            return row["revision"], settings
+
+    return 0, status_schedule.DEFAULT
+
+
+@blueprint.route("/status-report", methods=["GET", "PUT"])
+@require_owner
+def status_report():
+    if request.method == "PUT":
+        payload = request.get_json(silent=True)
+        try:
+            if not isinstance(payload, dict) or payload.keys() != {"revision", "settings"}:
+                raise ValueError("Provide a settings revision and schedule.")
+            if type(payload["revision"]) is not int or payload["revision"] < 0:
+                raise ValueError("Invalid settings revision.")
+            status_schedule.validate(payload["settings"])
+        except ValueError as exc:
+            return error("invalid_status_schedule", str(exc), 400)
+
+    try:
+        with closing(connect()) as db, db:
+            if request.method == "PUT":
+                db.execute("BEGIN IMMEDIATE")
+
+            revision, settings = status_settings(db)
+
+            if request.method == "PUT":
+                if revision != payload["revision"]:
+                    return error(
+                        "status_schedule_conflict",
+                        "Settings changed. Reopen the report and try again.", 409,
+                    )
+                if settings != payload["settings"]:
+                    settings = payload["settings"]
+                    db.execute("""
+                        CREATE TABLE IF NOT EXISTS status_report_settings_history (
+                            revision INTEGER PRIMARY KEY,
+                            updated_at TEXT NOT NULL,
+                            actor TEXT NOT NULL,
+                            settings_json TEXT NOT NULL
+                        )
+                    """)
+                    revision = db.execute("""
+                        INSERT INTO status_report_settings_history
+                        (updated_at, actor, settings_json) VALUES (?, ?, ?)
+                    """, (
+                        incidents.timestamp(), "owner",
+                        json.dumps(settings, sort_keys=True),
+                    )).lastrowid
+
+            return jsonify({
+                "schema_version": 1,
+                "revision": revision,
+                "settings": settings,
+                "delivery_enabled": False,
+                **status_schedule.report_period(settings),
+            })
+
+    except (sqlite3.Error, OSError, ValueError):
+        return error(
+            "status_schedule_unavailable", "Status report settings unavailable.", 503,
         )
