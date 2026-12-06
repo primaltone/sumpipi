@@ -1,0 +1,15 @@
+[Unit]
+Description=SumpPi periodic status report
+After=sumppi-api.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-status-report-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.app.status_delivery
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=45
+UMask=0027

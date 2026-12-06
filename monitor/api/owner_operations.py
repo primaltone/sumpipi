@@ -314,23 +314,6 @@ def silence_status(incident_id):
         )
 
 
-def status_settings(db):
-    if db.execute("""
-        SELECT 1 FROM sqlite_master
-        WHERE type='table' AND name='status_report_settings_history'
-    """).fetchone():
-        row = db.execute("""
-            SELECT revision, settings_json FROM status_report_settings_history
-            ORDER BY revision DESC LIMIT 1
-        """).fetchone()
-        if row is not None:
-            settings = json.loads(row["settings_json"])
-            status_schedule.validate(settings)
-            return row["revision"], settings
-
-    return 0, status_schedule.DEFAULT
-
-
 @blueprint.route("/status-report", methods=["GET", "PUT"])
 @require_owner
 def status_report():
@@ -342,6 +325,7 @@ def status_report():
             if type(payload["revision"]) is not int or payload["revision"] < 0:
                 raise ValueError("Invalid settings revision.")
             status_schedule.validate(payload["settings"])
+            payload["settings"] = {**status_schedule.DEFAULT, **payload["settings"]}
         except ValueError as exc:
             return error("invalid_status_schedule", str(exc), 400)
 
@@ -350,7 +334,7 @@ def status_report():
             if request.method == "PUT":
                 db.execute("BEGIN IMMEDIATE")
 
-            revision, settings = status_settings(db)
+            revision, settings, _ = status_schedule.read_settings(db)
 
             if request.method == "PUT":
                 if revision != payload["revision"]:
@@ -376,11 +360,24 @@ def status_report():
                         json.dumps(settings, sort_keys=True),
                     )).lastrowid
 
+            latest_delivery = None
+            if db.execute("""
+                SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='status_report_deliveries'
+            """).fetchone():
+                delivery = db.execute("""
+                    SELECT occurrence_epoch, outcome, sent_at
+                    FROM status_report_deliveries ORDER BY occurrence_epoch DESC LIMIT 1
+                """).fetchone()
+                if delivery is not None:
+                    latest_delivery = dict(delivery)
+
             return jsonify({
                 "schema_version": 1,
+                "latest_delivery": latest_delivery,
                 "revision": revision,
                 "settings": settings,
-                "delivery_enabled": False,
+                "delivery_enabled": settings["enabled"],
                 **status_schedule.report_period(settings),
             })
 

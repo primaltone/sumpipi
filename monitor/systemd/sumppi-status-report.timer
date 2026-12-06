@@ -1,0 +1,11 @@
+[Unit]
+Description=Check whether a SumpPi status report is due
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=true
+Unit=sumppi-status-report.service
+
+[Install]
+WantedBy=timers.target

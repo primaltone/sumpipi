@@ -563,6 +563,11 @@ window.SumpPiOwner = (() => {
                 report.settings.month_day);
             const weekdayRow = field("Weekday", weekday);
             const monthRow = field("Day of month", monthDay);
+            const enabled = node("input");
+            enabled.type = "checkbox";
+            enabled.checked = report.settings.enabled === true;
+            const delivery = node("p");
+            const lastDelivery = node("p");
             const next = node("p");
             const preview = node("article");
 
@@ -572,7 +577,14 @@ window.SumpPiOwner = (() => {
             }
 
             function updateNext() {
-                next.textContent = `Next scheduled time once delivery is enabled: ${reportDate(report.next_occurrence)}`;
+                delivery.textContent = report.delivery_enabled
+                    ? "Scheduled delivery is enabled." : "Scheduled notifications are disabled.";
+                next.textContent = `Next schedule occurrence: ${reportDate(report.next_occurrence)}`;
+                const last = report.latest_delivery;
+                lastDelivery.textContent = last?.outcome === "sent" && last.sent_at
+                    ? `Last report sent: ${reportDate(last.sent_at)}`
+                    : last ? "Last scheduled delivery could not be confirmed."
+                        : "No scheduled report sent yet.";
             }
 
             cadence.addEventListener("change", updateCadence);
@@ -583,7 +595,7 @@ window.SumpPiOwner = (() => {
             const save = node("button", "Save schedule");
             save.type = "submit";
             form.append(field("Cadence", cadence), field("Time (Eastern)", time),
-                weekdayRow, monthRow, save);
+                weekdayRow, monthRow, field("Enable scheduled notifications", enabled), save);
             form.addEventListener("submit", event => {
                 event.preventDefault();
                 run(async () => {
@@ -591,7 +603,8 @@ window.SumpPiOwner = (() => {
                         revision: report.revision,
                         settings: {
                             cadence: cadence.value, time: time.value,
-                            weekday: Number(weekday.value), month_day: Number(monthDay.value)
+                            weekday: Number(weekday.value), month_day: Number(monthDay.value),
+                            enabled: enabled.checked
                         }
                     });
                     updateNext();
@@ -600,8 +613,7 @@ window.SumpPiOwner = (() => {
                 });
             });
 
-            body.append(node("p", "Preview only. Scheduled notifications are disabled."),
-                form, next, preview);
+            body.append(delivery, form, next, lastDelivery, preview);
             await renderStatusPreview(preview, report);
         });
     }
