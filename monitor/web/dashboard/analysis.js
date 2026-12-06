@@ -530,6 +530,33 @@
             cursor.setAttribute("visibility", "hidden");
         });
 
+        bindChartRangeSelection(svg, {
+            left: L, right: W - R, top: T, bottom: H - B
+        }, (from, to) => {
+            const span = xMax - xMin;
+            let start = xMin + from * span;
+            let end = xMin + to * span;
+
+            if (options.dateOnly) {
+                // Daily weather uses UTC coordinates for station calendar dates.
+                const day = 86400;
+                start = Math.floor(start / day) * day + day / 2;
+                end = Math.ceil(end / day) * day + day / 2;
+            } else {
+                start = Math.floor(start / 60) * 60;
+                end = Math.min(Math.ceil(end / 60) * 60, latestEnd());
+            }
+
+            if (end <= start) return;
+            selectedPreset = "custom";
+            rangeMode = "custom";
+            setRange(start, end);
+            loadAnalysis();
+        }, () => {
+            selectPreset("7d");
+            loadAnalysis();
+        });
+
         wrapper.append(svg, tooltip);
         mount();
     }

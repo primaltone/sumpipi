@@ -567,6 +567,23 @@
             svg.append(hit);
         }
 
+        if (rows.length > 1) {
+            const firstDate = rows[0].date;
+            const dayCount = rows.length;
+            bindChartRangeSelection(svg, {
+                left: L, right: W - R, top: T, bottom: H - B
+            }, (from, to) => {
+                const start = Math.floor(from * dayCount);
+                const end = Math.ceil(to * dayCount);
+                selectedDays = null;
+                setRange(addDays(firstDate, start), addDays(firstDate, end));
+                load();
+            }, () => {
+                preset(30);
+                load();
+            });
+        }
+
         container.append(svg);
 
         if (!observed.length) {

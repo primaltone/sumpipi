@@ -420,6 +420,18 @@ button.primary-button {
     position: relative;
 }
 
+.chart-range-selectable {
+    cursor: crosshair;
+    user-select: none;
+}
+
+.chart-range-selection {
+    fill: #4db6ed;
+    fill-opacity: .22;
+    stroke: #4db6ed;
+    vector-effect: non-scaling-stroke;
+}
+
 .analysis-plot svg {
     width: 100%;
     height: auto;

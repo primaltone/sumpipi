@@ -391,6 +391,84 @@ function svgElement(tag, attributes, text) {
     return element;
 }
 
+// Report the selected horizontal interval as fractions of the plotting area.
+function bindChartRangeSelection(svg, bounds, select, reset) {
+    const {left, right, top, bottom} = bounds;
+    const selection = svgElement("rect", {
+        y: top,
+        height: bottom - top,
+        class: "chart-range-selection",
+        visibility: "hidden",
+        "pointer-events": "none"
+    });
+    svg.classList.add("chart-range-selectable");
+    svg.append(selection);
+
+    let drag = null;
+
+    function position(event) {
+        const matrix = svg.getScreenCTM();
+        return matrix && new DOMPoint(event.clientX, event.clientY)
+            .matrixTransform(matrix.inverse());
+    }
+
+    function inside(point) {
+        return point && point.x >= left && point.x <= right
+            && point.y >= top && point.y <= bottom;
+    }
+
+    function interval(event) {
+        const point = position(event);
+        if (!point || Math.abs(event.clientX - drag.clientX) < 6) return null;
+        const end = Math.min(right, Math.max(left, point.x));
+        return [Math.min(drag.x, end), Math.max(drag.x, end)];
+    }
+
+    function clear() {
+        if (!drag) return;
+        const {id} = drag;
+        drag = null;
+        selection.setAttribute("visibility", "hidden");
+        if (svg.hasPointerCapture(id)) svg.releasePointerCapture(id);
+    }
+
+    svg.addEventListener("pointerdown", event => {
+        if (drag || event.pointerType !== "mouse" || event.button !== 0) return;
+        const point = position(event);
+        if (!inside(point)) return;
+        drag = {id: event.pointerId, x: point.x, clientX: event.clientX};
+        svg.setPointerCapture(event.pointerId);
+    });
+
+    svg.addEventListener("pointermove", event => {
+        if (drag?.id !== event.pointerId) return;
+        const range = interval(event);
+        selection.setAttribute("visibility", range ? "visible" : "hidden");
+        if (!range) return;
+        selection.setAttribute("x", range[0]);
+        selection.setAttribute("width", range[1] - range[0]);
+    });
+
+    svg.addEventListener("pointerup", event => {
+        if (drag?.id !== event.pointerId) return;
+        const range = interval(event);
+        clear();
+        if (range) select(...range.map(x => (x - left) / (right - left)));
+    });
+
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+        svg.addEventListener(type, event => {
+            if (drag?.id === event.pointerId) clear();
+        });
+    }
+
+    svg.addEventListener("dblclick", event => {
+        if (event.sourceCapabilities?.firesTouchEvents
+            || !inside(position(event))) return;
+        reset();
+    });
+}
+
 function graphDateLabel(epoch, span, dateOnly = false) {
     const day = 86400;
     const options = {
