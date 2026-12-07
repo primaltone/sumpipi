@@ -12,7 +12,7 @@
     <script src="analysis.js?v=alarm-configuration1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=alarm-configuration1" defer></script>
-    <script src="alarms.js?v=alarm-configuration1" defer></script>
+    <script src="alarms.js?v=public-history1" defer></script>
     <script src="owner.js?v=alarm-configuration1"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
@@ -794,7 +794,7 @@
     <h2>Alarm Event History</h2>
 
     <div class="alarm-history-controls">
-        <label>
+        <label id="alarm-history-tests">
             <input type="checkbox" id="alarm-include-tests">
             Include test notifications
         </label>
@@ -812,7 +812,7 @@
         <button id="alarm-history-export">Export CSV</button>
     </div>
 
-    <p class="muted">
+    <p class="muted" id="alarm-history-delivery-note">
         Delivery status indicates notification server acceptance,
         not confirmation that a phone displayed the notification.
     </p>

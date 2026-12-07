@@ -157,8 +157,22 @@ def status():
     return jsonify(result)
 
 
+PUBLIC_EVENT_LABELS = {
+    "high_water": "High water level",
+    "critical_water": "Critical water level",
+    "sensor_fault": "Water sensor fault",
+    "monitoring_unavailable": "Water monitoring lost",
+    "recovery": "Water level recovered",
+    "sensor_recovery": "Water sensor recovered",
+    "monitoring_restored": "Water monitoring restored",
+    "environment_offline": "Temperature and humidity sensor offline",
+    "environment_restored": "Temperature and humidity sensor restored",
+}
+
+
 @blueprint.get("/events")
-def events():
+@blueprint.get("/public-events", defaults={"public": True})
+def events(public=False):
 
     try:
         limit = int(request.args.get("limit", "100"))
@@ -174,6 +188,27 @@ def events():
                 "message": "Limit must be 1 through 1000"
             }
         }), 400
+
+    if public:
+        try:
+            placeholders = ",".join("?" for _ in PUBLIC_EVENT_LABELS)
+            with closing(connect()) as db:
+                rows = db.execute(f"""
+                    SELECT timestamp, event
+                    FROM alarm_events
+                    WHERE event IN ({placeholders})
+                    ORDER BY id DESC
+                    LIMIT ?
+                """, (*PUBLIC_EVENT_LABELS, limit)).fetchall()
+            return jsonify(
+                schema_version=1, status="ok", events=[
+                    {"timestamp": row["timestamp"], "event": row["event"],
+                     "label": PUBLIC_EVENT_LABELS[row["event"]]}
+                    for row in rows
+                ]
+            )
+        except (sqlite3.Error, OSError):
+            return jsonify(schema_version=1, status="unavailable", events=[])
 
     include_tests = (
         request.args.get("include_tests") == "1"

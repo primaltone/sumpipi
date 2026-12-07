@@ -5,6 +5,7 @@
     let busy = false;
     let historyBusy = false;
     let history = [];
+    let publicHistory = false;
 
     function create(tag, text, className) {
         const node = document.createElement(tag);
@@ -152,12 +153,28 @@
         const target = $("alarm-event-list");
 
         try {
-            const result = await api("/alarms/events", {
+            const filters = {
                 limit: $("alarm-history-limit").value,
                 include_tests:
                     $("alarm-include-tests").checked
                         ? "1" : "0"
-            });
+            };
+            let result;
+            if (!publicHistory) {
+                try {
+                    result = await api("/alarms/events", filters);
+                } catch (error) {
+                    if (error.message !== "HTTP 403") throw error;
+                    publicHistory = true;
+                    $("alarm-history-tests").hidden = true;
+                    $("alarm-history-delivery-note").hidden = true;
+                }
+            }
+            if (publicHistory) {
+                result = await api("/alarms/public-events", {
+                    limit: filters.limit
+                });
+            }
 
             target.replaceChildren();
 
@@ -193,9 +210,15 @@
                 );
 
                 heading.append(
-                    create("strong", label(event.event)),
+                    create("strong", publicHistory ? event.label : label(event.event)),
                     create("span", date(event.timestamp))
                 );
+
+                if (publicHistory) {
+                    item.append(heading);
+                    target.append(item);
+                    continue;
+                }
 
                 item.append(
                     heading,
@@ -235,7 +258,7 @@
 
     function exportHistory() {
 
-        const fields = [
+        const fields = publicHistory ? ["timestamp", "event", "label"] : [
             "id", "timestamp", "event", "priority",
             "message", "delivered_at", "attempts",
             "delivery_status", "suppressed_at"
