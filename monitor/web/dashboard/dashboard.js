@@ -180,7 +180,7 @@ function renderWater(sensor) {
     const sample = retainedReading("water", sensor, usable ? [height] : null);
     const displayed = sample?.values[0];
 
-    setText("water-height", number(displayed, 2));
+    setText("water-height", number(displayed, 1));
     $("tank-water").style.height = Number.isFinite(displayed)
         ? `${Math.max(0, Math.min(100, displayed / 21 * 100))}%`
         : "0%";
