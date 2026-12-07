@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=exec
 User=pi
-WorkingDirectory=/home/pi/source/sumpipi-dev
+WorkingDirectory=/home/pi/source/sumppi-dev
 Environment=PYTHONUNBUFFERED=1
 UMask=0027
 

@@ -6,7 +6,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 User=pi
-WorkingDirectory=/home/pi/source/sumpipi-dev
+WorkingDirectory=/home/pi/source/sumppi-dev
 ExecStart=/usr/bin/python3 -u -m monitor.weather.forecast
 
 Nice=10

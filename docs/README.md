@@ -34,7 +34,7 @@ inferred original design intent and planned functionality.
 
 The official project name is SumpPi.
 The preferred technical identifier is sumppi.
-Legacy sumpipi identifiers remain until a controlled migration.
+Use sumppi for the repository and host names. Development checkouts use the sumppi-dev path.
 
 ## Database and historical analysis
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 
-PROJECT="$HOME/source/sumpipi-dev"
+PROJECT="$HOME/source/sumppi-dev"
 
 cd "$PROJECT" || exit 1
 
