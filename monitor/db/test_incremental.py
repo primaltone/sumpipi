@@ -1,8 +1,10 @@
 """Regression tests for append-aware ingestion."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from monitor.db.initialize import (
     initialize_database,
@@ -53,6 +55,35 @@ class IncrementalTests(unittest.TestCase):
     def test_initial_import(self):
         self.path.write_bytes(WATER1 + WATER2)
         self.assertEqual(self.ingest(), 2)
+        self.assertEqual(self.count(), 2)
+
+    def test_sync_precedes_checkpoint_advance(self):
+        self.path.write_bytes(WATER1)
+        sync = os.fsync
+        calls = []
+
+        def verify(fd):
+            calls.append(os.fstat(fd).st_ino)
+            self.assertEqual(self.count("source_files"), 0)
+            sync(fd)
+
+        with patch("monitor.db.incremental.os.fsync", side_effect=verify):
+            self.assertEqual(self.ingest(), 1)
+        self.assertEqual(calls, [
+            self.path.stat().st_ino, self.path.parent.stat().st_ino, self.root.stat().st_ino,
+        ])
+
+    def test_sync_failure_preserves_last_checkpoint(self):
+        self.path.write_bytes(WATER1)
+        self.assertEqual(self.ingest(), 1)
+        self.append(WATER2)
+        with patch("monitor.db.incremental.os.fsync", side_effect=OSError("simulated sync failure")):
+            with self.assertRaises(OSError):
+                self.ingest()
+        self.assertEqual(self.count(), 1)
+        status = self.db.execute("SELECT import_status, imported_lines FROM source_files").fetchone()
+        self.assertEqual(tuple(status), ("complete", 1))
+        self.assertEqual(self.ingest(), 1)
         self.assertEqual(self.count(), 2)
 
     def test_repeat_no_duplicates(self):

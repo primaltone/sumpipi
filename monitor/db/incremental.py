@@ -32,8 +32,12 @@ def initialize_incremental(db):
         """)
 
 
-def snapshot(path):
-    """Read a bounded prefix while permitting append activity."""
+def snapshot(path, *, durable=False):
+    """Read a bounded prefix while permitting append activity.
+
+    Production checkpoints may only consume durable bytes. Sync the open
+    file and its directory entries before validating the snapshot identity.
+    """
     fd = os.open(
         path,
         os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -49,6 +53,14 @@ def snapshot(path):
             raise ValueError("Source exceeds size limit")
 
         data = stream.read(before.st_size)
+        if durable:
+            os.fsync(stream.fileno())
+            for directory in (path.parent, path.parent.parent):
+                directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         after = os.fstat(stream.fileno())
         current = path.lstat()
 
@@ -93,7 +105,7 @@ def prepare_incremental(db, root, relative_path, sensor):
         raise ValueError("Sensor filename mismatch")
 
     path = Path(root) / relative
-    data, info = snapshot(path)
+    data, info = snapshot(path, durable=True)
 
     # Never consume an unfinished physical record.
     end = data.rfind(b"\n") + 1
