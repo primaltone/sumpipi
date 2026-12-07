@@ -19,12 +19,19 @@ def defaults():
         "water_offline_recovery_seconds": 10,
         "water_offline_reminder_seconds": 300,
         "water_offline_reminder_limit": None,
+        "pump_ineffective_enabled": True,
+        "pump_ineffective_attempts": 2,
+        "pump_ineffective_drawdown_in": 0.75,
+        "pump_unusual_enabled": True,
+        "pump_unusual_cycles": 30,
+        "pump_unusual_runtime_seconds": 240,
         "offline_minutes": 60,
     }
 
 
 def validate(settings, base):
-    switches = ("water_offline_enabled", "water_fault_enabled")
+    switches = ("water_offline_enabled", "water_fault_enabled",
+                "pump_ineffective_enabled", "pump_unusual_enabled")
     keys = set(defaults())
     legacy = {"high_water_in", "critical_water_in", "high_enabled",
               "critical_enabled", "offline_enabled", "offline_minutes"}
@@ -41,6 +48,9 @@ def validate(settings, base):
         ("water_offline_delay_seconds", 5, 3600, "Water offline delay"),
         ("water_offline_recovery_seconds", 5, 300, "Water recovery delay"),
         ("water_offline_reminder_seconds", 60, 86400, "Water offline reminder interval"),
+        ("pump_ineffective_attempts", 2, 10, "Ineffective pumping attempts"),
+        ("pump_unusual_cycles", 1, 150, "Unusual pump cycle limit"),
+        ("pump_unusual_runtime_seconds", 1, 900, "Unusual pump runtime limit"),
     ):
         value = settings[key]
         if type(value) is not int or not lower <= value <= upper:
@@ -48,6 +58,9 @@ def validate(settings, base):
     limit = settings["water_offline_reminder_limit"]
     if limit is not None and (type(limit) is not int or not 0 <= limit <= 100):
         raise ValueError("Water offline reminder limit must be indefinite or 0 to 100.")
+    drawdown = settings["pump_ineffective_drawdown_in"]
+    if type(drawdown) not in (int, float) or not 0.25 <= drawdown <= 4:
+        raise ValueError("Expected pump drawdown must be between 0.25 and 4 inches.")
     return replace(base, high_water_in=settings["high_water_in"],
                    critical_water_in=settings["critical_water_in"])
 

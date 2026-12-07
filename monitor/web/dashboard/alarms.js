@@ -65,7 +65,16 @@
             let severity = "normal";
             let headline = "Water alarm monitoring normal";
 
-            if (state.environment_offline) {
+            if (state.pump_unusual) {
+                severity = "warning";
+                headline = "Unusually high pump use";
+            }
+            if (state.pump_ineffective) {
+                severity = "warning";
+                headline = "Pump runs without lowering water";
+            }
+
+            if (state.environment_offline && severity === "normal") {
                 severity = "warning";
                 headline = "Temperature and humidity sensor offline";
             }

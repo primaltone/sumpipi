@@ -12,6 +12,7 @@ from datetime import datetime
 
 from .live_data import read_live_data, DEFAULT_LIVE_DIR
 from .alarm_engine import AlarmEngine, AlarmState, load_config
+from .pump_advisories import PumpAdvisories, Sample
 from .sensor_quality import SensorQualityEngine, load_quality_config
 from .dry_run import SampleTracker
 from . import alarm_settings, incidents, reminder_silence
@@ -37,6 +38,10 @@ PRIORITIES = {
     "monitoring_restored": "default",
     "environment_offline": "high",
     "environment_restored": "default",
+    "pump_ineffective": "high",
+    "pump_ineffective_restored": "default",
+    "pump_unusual": "high",
+    "pump_unusual_restored": "default",
 }
 
 
@@ -112,6 +117,8 @@ class Monitor:
         self.next_settings_read = 0
         self.environment_offline = False
         self.environment_bad_since = None
+        self.pump_advisories = None
+        self.pump_active = {"ineffective": False, "unusual": False}
         self.refresh_settings(time.monotonic())
         self.quality = SensorQualityEngine(
             load_quality_config()
@@ -157,6 +164,10 @@ class Monitor:
                 )
 
             self.environment_offline = state.get("environment_offline") is True
+            for key in self.pump_active:
+                self.pump_active[key] = (
+                    self.settings[f"pump_{key}_enabled"] and state.get(f"pump_{key}") is True
+                )
 
             self.unavailable = bool(
                 state["monitoring_unavailable"]
@@ -177,6 +188,20 @@ class Monitor:
                 self.alarm.high_enabled = settings["high_enabled"]
                 self.alarm.critical_enabled = settings["critical_enabled"]
                 self.alarm.reset_confirmations()
+                pump_keys = (
+                    "pump_ineffective_enabled", "pump_ineffective_attempts", "pump_ineffective_drawdown_in",
+                    "pump_unusual_enabled", "pump_unusual_cycles", "pump_unusual_runtime_seconds",
+                )
+                if self.pump_advisories is None or any(settings[key] != self.settings[key] for key in pump_keys):
+                    self.pump_advisories = PumpAdvisories(
+                        cycle_limit=settings["pump_unusual_cycles"],
+                        runtime_limit=settings["pump_unusual_runtime_seconds"],
+                        attempts=settings["pump_ineffective_attempts"],
+                        drawdown=settings["pump_ineffective_drawdown_in"],
+                    )
+                    for key in self.pump_active:
+                        if not settings[f"pump_{key}_enabled"]:
+                            self.pump_active[key] = False
                 self.settings_revision = revision
                 self.settings = settings
         except (sqlite3.Error, ValueError) as exc:
@@ -204,6 +229,29 @@ class Monitor:
             return "environment_offline"
         return None
 
+    def evaluate_pump(self, sample, now, usable):
+        if self.pump_advisories is None:
+            return []
+        if not usable:
+            self.pump_advisories.break_coverage()
+            return []
+        if not (self.settings["pump_ineffective_enabled"] or self.settings["pump_unusual_enabled"]):
+            return []
+        try:
+            value = Sample(now, sample["water_height_in"], sample["pump_cycles"],
+                           float(sample["pump_runtime_seconds"]))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            self.pump_advisories.break_coverage()
+            return []
+        events = []
+        for key, active in self.pump_advisories.observe(value).items():
+            if active is None or not self.settings[f"pump_{key}_enabled"]:
+                continue
+            if active != self.pump_active[key]:
+                self.pump_active[key] = active
+                events.append(f"pump_{key}" if active else f"pump_{key}_restored")
+        return events
+
     def snapshot(self):
         return {
             "schema_version": 1,
@@ -214,6 +262,8 @@ class Monitor:
             "sensor_status": self.status,
             "environment_offline": self.environment_offline,
             "water_height_in": self.height,
+            "pump_ineffective": self.pump_active["ineffective"],
+            "pump_unusual": self.pump_active["unusual"],
         }
 
     def save(self, events=()):
@@ -281,6 +331,10 @@ class Monitor:
                     "sensor_recovery": "Water sensor recovered",
                     "environment_offline": "Temperature and humidity sensor offline",
                     "environment_restored": "Temperature and humidity sensor readings restored",
+                    "pump_ineffective": "Repeated pump cycles are not lowering the water level",
+                    "pump_ineffective_restored": "Water drawdown recovered after ineffective pumping",
+                    "pump_unusual": "Pump use exceeded the configured 15-minute cycle or runtime limit",
+                    "pump_unusual_restored": "Pump use returned below its configured limits",
                     "reminder": (
                         "Active water alarm: "
                         + self.alarm.state.value
@@ -421,6 +475,8 @@ class Monitor:
 
             if result.event:
                 events.append(result.event)
+            if changed or not result.usable_for_alarm:
+                events.extend(self.evaluate_pump(sample, now, result.usable_for_alarm))
 
             alarm = self.alarm.evaluate(
                 sample_id=self.tracker.sequence,

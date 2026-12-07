@@ -12,8 +12,8 @@
     <script src="analysis.js?v=alarm-configuration1" defer></script>
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=alarm-configuration1" defer></script>
-    <script src="alarms.js?v=public-history1" defer></script>
-    <script src="owner.js?v=healthcheck1"></script>
+    <script src="alarms.js?v=pump-advisories1" defer></script>
+    <script src="owner.js?v=pump-advisories1"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
 .owner-dialog {
@@ -805,6 +805,32 @@
                         <p id="alarm-status-next"></p>
                         <article id="alarm-status-body"></article>
                     </details>
+                </section>
+                <section aria-labelledby="ineffective-heading">
+                    <h3 id="ineffective-heading">Pump runs without lowering water</h3>
+                    <label class="enable-setting">
+                        <input name="pump_ineffective_enabled" type="checkbox"> Enable ineffective pumping alert
+                    </label>
+                    <p class="muted">Requires rising water and repeated recorded attempts with little drawdown.</p>
+                    <label>Attempts within five minutes
+                        <input name="pump_ineffective_attempts" type="number" min="2" max="10" required>
+                    </label>
+                    <label>Minimum expected drop (inches)
+                        <input name="pump_ineffective_drawdown_in" type="number" min="0.25" max="4" step="0.25" required>
+                    </label>
+                </section>
+                <section aria-labelledby="unusual-heading">
+                    <h3 id="unusual-heading">Unusually high pump use</h3>
+                    <label class="enable-setting">
+                        <input name="pump_unusual_enabled" type="checkbox"> Enable high pump-use alert
+                    </label>
+                    <p class="muted">Either limit triggers the alert in a covered 15-minute window.</p>
+                    <label>Registered cycles in 15 minutes
+                        <input name="pump_unusual_cycles" type="number" min="1" max="150" required>
+                    </label>
+                    <label>Registered runtime in 15 minutes (seconds)
+                        <input name="pump_unusual_runtime_seconds" type="number" min="1" max="900" required>
+                    </label>
                 </section>
                 <section aria-labelledby="forecast-heading">
                     <h3 id="forecast-heading">Predicted high pump use</h3>

@@ -122,6 +122,8 @@ def status():
                     + int(state["sensor_fault"])
                     + int(state["monitoring_unavailable"])
                     + int(state.get("environment_offline") is True)
+                    + int(state.get("pump_ineffective") is True)
+                    + int(state.get("pump_unusual") is True)
                 )
             })
 
@@ -167,6 +169,10 @@ PUBLIC_EVENT_LABELS = {
     "monitoring_restored": "Water monitoring restored",
     "environment_offline": "Temperature and humidity sensor offline",
     "environment_restored": "Temperature and humidity sensor restored",
+    "pump_ineffective": "Pump runs without lowering water",
+    "pump_ineffective_restored": "Pump drawdown recovered",
+    "pump_unusual": "Unusually high pump use",
+    "pump_unusual_restored": "Pump use returned below alert limits",
 }
 
 
