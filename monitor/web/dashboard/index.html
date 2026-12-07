@@ -13,7 +13,7 @@
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=alarm-configuration1" defer></script>
     <script src="alarms.js?v=public-history1" defer></script>
-    <script src="owner.js?v=alarm-configuration1"></script>
+    <script src="owner.js?v=general-notes1"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
 .owner-dialog {
@@ -819,6 +819,25 @@
 
     <div id="alarm-event-list"></div>
 
+</article>
+
+<article id="general-notes" class="panel" hidden>
+    <div class="panel-heading"><h2>Notes</h2></div>
+    <div class="settings-actions">
+        <button id="notes-owner-login" type="button" hidden>Owner sign in</button>
+        <button id="notes-add" type="button" hidden>Add note</button>
+    </div>
+    <form id="notes-form" hidden>
+        <label>Event date and time (Eastern)
+            <input name="event_local" type="datetime-local" step="1" required>
+        </label>
+        <label>Title <input name="title" maxlength="100" required></label>
+        <label>Note <textarea name="body" maxlength="1000" required></textarea></label>
+        <button type="submit">Save note</button>
+        <button id="notes-cancel" type="button">Cancel</button>
+    </form>
+    <p id="notes-feedback" role="status"></p>
+    <div id="notes-list"></div>
 </article>
 
 <article id="analysis-placeholder" class="panel" hidden>

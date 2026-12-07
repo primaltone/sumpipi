@@ -391,6 +391,7 @@ def status():
             "change_operational_settings": False,
             "configure_status_report": owner,
             "configure_alarms": owner,
+            "manage_notes": owner,
         },
     })
 

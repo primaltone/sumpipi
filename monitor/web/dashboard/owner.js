@@ -9,6 +9,7 @@ window.SumpPiOwner = (() => {
     let roleLabel;
     let loginButton;
     let updateConfigurationRole = () => {};
+    let updateNotesRole = () => {};
     let selected = null;
     let busy = false;
 
@@ -92,6 +93,7 @@ window.SumpPiOwner = (() => {
                 && auth?.login_available !== true;
 
         updateConfigurationRole();
+        updateNotesRole();
     }
 
     async function refreshAuth() {
@@ -697,6 +699,111 @@ window.SumpPiOwner = (() => {
         loadPage();
     }
 
+    function initializeNotes() {
+        const panel = document.getElementById("general-notes");
+        const list = document.getElementById("notes-list");
+        const form = document.getElementById("notes-form");
+        const add = document.getElementById("notes-add");
+        const signIn = document.getElementById("notes-owner-login");
+        const feedback = document.getElementById("notes-feedback");
+        const fields = form.elements;
+        let editing = null;
+        let notes = [];
+        let saving = false;
+
+        function showForm(note) {
+            if (!permitted("manage_notes") || saving) return;
+            editing = note;
+            fields.event_local.value = note?.event_local ?? "";
+            fields.title.value = note?.title ?? "";
+            fields.body.value = note?.body ?? "";
+            form.hidden = false;
+            fields.event_local.focus();
+        }
+
+        function render() {
+            const owner = permitted("manage_notes");
+            signIn.hidden = owner || auth?.login_available !== true;
+            add.hidden = !owner;
+            if (!owner) form.hidden = true;
+            list.replaceChildren();
+            for (const note of notes) {
+                const item = node("article");
+                item.className = "alarm-event";
+                const heading = node("div");
+                heading.className = "alarm-event-heading";
+                const time = node("time", note.event_local.replace("T", " ") + " Eastern");
+                time.dateTime = note.event_local;
+                heading.append(node("strong", note.title), time);
+                item.append(heading, node("p", note.body));
+                if (owner) {
+                    item.append(
+                        button("Edit", () => showForm(note)),
+                        button("Delete", () => {
+                            if (window.confirm("Delete this note?")) {
+                                save("/owner/notes/" + note.id, "DELETE", {revision: note.revision});
+                            }
+                        })
+                    );
+                }
+                list.append(item);
+            }
+            if (!notes.length) list.append(node("p", "No notes yet."));
+        }
+
+        async function load() {
+            try {
+                notes = (await request("/notes")).notes;
+                render();
+            } catch (error) {
+                list.textContent = error.message;
+            }
+        }
+
+        async function save(path, method, value) {
+            if (!permitted("manage_notes") || saving) return;
+            saving = true;
+            feedback.textContent = "";
+            try {
+                await request(path, method, value);
+                form.hidden = true;
+                await load();
+                feedback.textContent = method === "DELETE" ? "Note deleted." : "Note saved.";
+            } catch (error) {
+                feedback.textContent = error.message;
+            } finally {
+                saving = false;
+            }
+        }
+
+        signIn.addEventListener("click", login);
+        add.addEventListener("click", () => showForm(null));
+        document.getElementById("notes-cancel").addEventListener("click", () => {
+            form.hidden = true;
+        });
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            const value = {
+                event_local: fields.event_local.value,
+                title: fields.title.value,
+                body: fields.body.value
+            };
+            if (editing) {
+                save("/owner/notes/" + editing.id, "PUT", {...value, revision: editing.revision});
+            } else {
+                save("/owner/notes", "POST", value);
+            }
+        });
+
+        const navigate = () => {
+            panel.hidden = location.hash !== "#events";
+            if (!panel.hidden) load();
+        };
+        updateNotesRole = render;
+        window.addEventListener("hashchange", navigate);
+        navigate();
+    }
+
     function initialize() {
         const panel = document.getElementById(
             "incident-history-panel"
@@ -748,6 +855,7 @@ window.SumpPiOwner = (() => {
         document.body.append(dialog);
 
         initializeConfiguration();
+        initializeNotes();
         refreshAuth().then(changed);
 
         setInterval(async () => {
