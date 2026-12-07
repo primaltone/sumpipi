@@ -10,6 +10,7 @@ window.SumpPiOwner = (() => {
     let loginButton;
     let updateConfigurationRole = () => {};
     let updateNotesRole = () => {};
+    let updateHeartbeatRole = () => {};
     let selected = null;
     let busy = false;
 
@@ -94,6 +95,7 @@ window.SumpPiOwner = (() => {
 
         updateConfigurationRole();
         updateNotesRole();
+        updateHeartbeatRole();
     }
 
     async function refreshAuth() {
@@ -827,6 +829,101 @@ window.SumpPiOwner = (() => {
         navigate();
     }
 
+    function initializeHeartbeat() {
+        const section = document.getElementById("heartbeat-configuration");
+        const form = document.getElementById("heartbeat-form");
+        const fields = document.getElementById("heartbeat-fields");
+        const status = document.getElementById("heartbeat-status");
+        const feedback = document.getElementById("heartbeat-feedback");
+        const clear = document.getElementById("heartbeat-clear");
+        const controls = form.elements;
+        let loaded = null;
+        let saving = false;
+        let generation = 0;
+
+        function fill(settings) {
+            loaded = settings;
+            controls.enabled.checked = settings.enabled;
+            controls.ping_url.value = "";
+            clear.hidden = !settings.configured;
+            const outcomes = {
+                accepted: "Latest check-in accepted.",
+                alarm_heartbeat_stale: "Check-in withheld because the local alarm heartbeat is stale.",
+                delivery_failed: "Healthchecks.io did not accept the latest check-in.",
+                invalid_configuration: "The saved check-in URL is invalid."
+            };
+            status.textContent = !settings.configured ? "No URL saved."
+                : !settings.enabled ? "Check-ins disabled."
+                : outcomes[settings.last_outcome] ?? "Waiting for the first check-in.";
+            if (settings.last_success) {
+                status.textContent += " Last accepted " + reportDate(settings.last_success) + ".";
+            }
+            fields.disabled = false;
+        }
+
+        async function load() {
+            const visible = location.hash === "#alarm-configuration" && permitted("configure_alarms");
+            section.hidden = !visible;
+            if (!visible) {
+                ++generation;
+                loaded = null;
+                form.reset();
+                fields.disabled = true;
+                feedback.textContent = "";
+                return;
+            }
+            if (loaded || saving) return;
+            const token = ++generation;
+            fields.disabled = true;
+            feedback.textContent = "Loading heartbeat settings...";
+            try {
+                const result = await request("/owner/heartbeat");
+                if (token !== generation) return;
+                fill(result);
+                feedback.textContent = "";
+            } catch (error) {
+                if (token === generation) feedback.textContent = error.message;
+            }
+        }
+
+        async function save(enabled, url) {
+            if (!loaded || saving || !permitted("configure_alarms")) return;
+            saving = true;
+            const token = generation;
+            fields.disabled = true;
+            feedback.textContent = "";
+            controls.ping_url.value = "";
+            try {
+                const result = await request("/owner/heartbeat", "PUT", {
+                    revision: loaded.revision, enabled, ping_url: url
+                });
+                if (token === generation) {
+                    fill(result);
+                    feedback.textContent = "Heartbeat settings saved.";
+                }
+            } catch (error) {
+                if (token === generation) feedback.textContent = error.message;
+            } finally {
+                saving = false;
+                if (token === generation && loaded) fields.disabled = false;
+                else if (!section.hidden && !loaded) load();
+            }
+        }
+
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            save(controls.enabled.checked, controls.ping_url.value.trim() || null);
+        });
+        clear.addEventListener("click", () => {
+            if (window.confirm("Remove the saved check-in URL and stop sending check-ins?")) {
+                save(false, "");
+            }
+        });
+        updateHeartbeatRole = load;
+        window.addEventListener("hashchange", load);
+        load();
+    }
+
     function initialize() {
         const panel = document.getElementById(
             "incident-history-panel"
@@ -879,6 +976,7 @@ window.SumpPiOwner = (() => {
 
         initializeConfiguration();
         initializeNotes();
+        initializeHeartbeat();
         refreshAuth().then(changed);
 
         setInterval(async () => {

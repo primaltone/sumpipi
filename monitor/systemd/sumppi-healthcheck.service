@@ -1,0 +1,15 @@
+[Unit]
+Description=SumpPi external heartbeat check-in
+After=network-online.target sumppi-alarm.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/source/sumppi-healthcheck-runtime
+ExecStart=/usr/bin/python3 -u -m monitor.app.heartbeat_checkin
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=20
+UMask=0077

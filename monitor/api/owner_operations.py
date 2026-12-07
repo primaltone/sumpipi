@@ -13,7 +13,7 @@ from flask import (
     Blueprint, current_app, jsonify, request
 )
 
-from monitor.app import alarm_settings, incidents, owner_notices, status_schedule
+from monitor.app import alarm_settings, heartbeat_checkin, incidents, owner_notices, status_schedule
 from monitor.app.alarm_engine import load_config
 from monitor.api.security import require_owner, error, owner_mode
 
@@ -385,6 +385,24 @@ def update_alarm_settings():
             })
     except (sqlite3.Error, OSError, ValueError):
         return error("alarm_settings_unavailable", "Alarm settings unavailable.", 503)
+
+
+@blueprint.route("/heartbeat", methods=["GET", "PUT"])
+@require_owner(public=True)
+def heartbeat():
+    try:
+        with closing(connect()) as db, db:
+            if request.method == "PUT":
+                settings = heartbeat_checkin.update(db, request.get_json(silent=True))
+            else:
+                settings = heartbeat_checkin.public_settings(db)
+            return jsonify(schema_version=1, **settings)
+    except heartbeat_checkin.RevisionConflict:
+        return error("heartbeat_conflict", "Heartbeat settings changed. Reload before saving.", 409)
+    except ValueError as exc:
+        return error("invalid_heartbeat", str(exc), 400)
+    except (sqlite3.Error, OSError):
+        return error("heartbeat_unavailable", "Heartbeat settings unavailable.", 503)
 
 
 @blueprint.route("/status-report", methods=["GET", "PUT"])

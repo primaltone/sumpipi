@@ -13,7 +13,7 @@
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=alarm-configuration1" defer></script>
     <script src="alarms.js?v=public-history1" defer></script>
-    <script src="owner.js?v=water-offline2"></script>
+    <script src="owner.js?v=healthcheck1"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
 .owner-dialog {
@@ -819,6 +819,23 @@
         </div>
         <p id="alarm-settings-feedback" role="status"></p>
     </form>
+    <article id="heartbeat-configuration" class="panel" hidden>
+        <h3>Independent heartbeat</h3>
+        <p>In Healthchecks.io, set a one-minute period and two-minute grace, then add your ntfy integration.</p>
+        <form id="heartbeat-form">
+            <fieldset id="heartbeat-fields" disabled>
+                <label class="enable-setting"><input name="enabled" type="checkbox"> Send Healthchecks.io check-ins</label>
+                <label>Healthchecks.io check-in URL
+                    <input name="ping_url" type="password" maxlength="56" autocomplete="off" spellcheck="false" placeholder="Leave blank to keep the saved URL">
+                </label>
+                <p id="heartbeat-status" class="muted"></p>
+                <p class="muted">Pause the check in Healthchecks.io before turning off check-ins to avoid an outage notification.</p>
+                <button type="submit">Save heartbeat settings</button>
+                <button id="heartbeat-clear" type="button" hidden>Remove saved URL</button>
+            </fieldset>
+        </form>
+        <p id="heartbeat-feedback" role="status"></p>
+    </article>
 </section>
 
 <article id="alarm-events-content" class="panel" hidden>
