@@ -13,7 +13,7 @@
     <script src="system.js?v=wx005c" defer></script>
     <script src="correlation.js?v=alarm-configuration1" defer></script>
     <script src="alarms.js?v=public-history1" defer></script>
-    <script src="owner.js?v=general-notes1"></script>
+    <script src="owner.js?v=water-offline2"></script>
 <script src="incidents.js?v=alm003d1c" defer></script>
 <style>
 .owner-dialog {
@@ -745,6 +745,38 @@
                     <label>Critical threshold (in)
                         <input name="critical_water_in" type="number" min="0.5" max="21" step="any" required>
                     </label>
+                </section>
+                <section aria-labelledby="water-offline-heading">
+                    <h3 id="water-offline-heading">Water level sensor offline</h3>
+                    <label class="enable-setting">
+                        <input name="water_offline_enabled" type="checkbox"> Enable water sensor offline alert
+                    </label>
+                    <p class="muted">Urgent. The reminder limit applies to repeats after the initial alert.</p>
+                    <label>Alert delay after readings become unusable (seconds)
+                        <input name="water_offline_delay_seconds" type="number" min="5" max="3600" required>
+                    </label>
+                    <label>Reminder interval (seconds)
+                        <input name="water_offline_reminder_seconds" type="number" min="60" max="86400" required>
+                    </label>
+                    <label>Repeat reminders
+                        <select name="water_offline_reminder_mode">
+                            <option value="indefinite">Until resolved</option>
+                            <option value="limited">Limit repeats</option>
+                        </select>
+                    </label>
+                    <label id="water-offline-reminder-cap" hidden>Maximum reminders per outage
+                        <input name="water_offline_reminder_limit" type="number" min="0" max="100">
+                    </label>
+                    <label>Usable readings before recovery (seconds)
+                        <input name="water_offline_recovery_seconds" type="number" min="5" max="300" required>
+                    </label>
+                </section>
+                <section aria-labelledby="water-fault-heading">
+                    <h3 id="water-fault-heading">Water level sensor fault</h3>
+                    <label class="enable-setting">
+                        <input name="water_fault_enabled" type="checkbox"> Enable water sensor fault alert
+                    </label>
+                    <p class="muted">Urgent alert for sustained suspect readings. Measurement quality checks stay active.</p>
                 </section>
                 <section aria-labelledby="sensor-heading">
                     <h3 id="sensor-heading">Temperature and humidity offline alert</h3>

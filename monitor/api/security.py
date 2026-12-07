@@ -374,7 +374,6 @@ def verify_login(password, *, public=False):
 @blueprint.get("/status")
 def status():
     owner = is_owner()
-    private_owner = owner and owner_mode() == "private"
 
     return jsonify({
         "schema_version": 1,
@@ -385,9 +384,9 @@ def status():
         ),
         "permissions": {
             "view_dashboard": True,
-            "acknowledge_incidents": private_owner,
-            "silence_reminders": private_owner,
-            "add_incident_notes": private_owner,
+            "acknowledge_incidents": owner,
+            "silence_reminders": owner,
+            "add_incident_notes": owner,
             "change_operational_settings": False,
             "configure_status_report": owner,
             "configure_alarms": owner,

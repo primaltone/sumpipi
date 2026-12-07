@@ -547,6 +547,13 @@ window.SumpPiOwner = (() => {
             document.getElementById("month-row").hidden = controls.cadence.value !== "monthly";
         }
 
+        function updateReminderLimit() {
+            const limited = controls.water_offline_reminder_mode.value === "limited";
+            document.getElementById("water-offline-reminder-cap").hidden = !limited;
+            controls.water_offline_reminder_limit.disabled = !limited;
+            controls.water_offline_reminder_limit.required = limited;
+        }
+
         function fill() {
             if (!loaded) return;
             for (const [name, value] of Object.entries(loaded.alarms)) {
@@ -559,8 +566,11 @@ window.SumpPiOwner = (() => {
                 if (control.type === "checkbox") control.checked = value;
                 else control.value = value;
             }
+            controls.water_offline_reminder_mode.value =
+                loaded.alarms.water_offline_reminder_limit == null ? "indefinite" : "limited";
             controls.critical_water_in.setCustomValidity("");
             updateCadence();
+            updateReminderLimit();
         }
 
         updateConfigurationRole = () => {
@@ -640,6 +650,12 @@ window.SumpPiOwner = (() => {
             if (preview.open && permitted("configure_status_report")) loadStatusPreview();
         });
         controls.cadence.addEventListener("change", updateCadence);
+        controls.water_offline_reminder_mode.addEventListener("change", () => {
+            if (controls.water_offline_reminder_limit.value === "") {
+                controls.water_offline_reminder_limit.value = "3";
+            }
+            updateReminderLimit();
+        });
         form.addEventListener("input", () => {
             controls.critical_water_in.setCustomValidity("");
             feedback.textContent = "";
@@ -667,6 +683,13 @@ window.SumpPiOwner = (() => {
                     high_enabled: controls.high_enabled.checked,
                     critical_enabled: controls.critical_enabled.checked,
                     offline_enabled: controls.offline_enabled.checked,
+                    water_offline_enabled: controls.water_offline_enabled.checked,
+                    water_fault_enabled: controls.water_fault_enabled.checked,
+                    water_offline_delay_seconds: controls.water_offline_delay_seconds.valueAsNumber,
+                    water_offline_recovery_seconds: controls.water_offline_recovery_seconds.valueAsNumber,
+                    water_offline_reminder_seconds: controls.water_offline_reminder_seconds.valueAsNumber,
+                    water_offline_reminder_limit: controls.water_offline_reminder_mode.value === "limited"
+                        ? controls.water_offline_reminder_limit.valueAsNumber : null,
                     offline_minutes: controls.offline_minutes.valueAsNumber,
                 },
                 report: {

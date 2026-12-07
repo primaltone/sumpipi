@@ -392,7 +392,9 @@ class PublicOwnerTests(unittest.TestCase):
         self.assertEqual(status.headers["Cache-Control"], "no-store")
         permissions = status.get_json()["permissions"]
         self.assertTrue(permissions["configure_status_report"])
-        self.assertFalse(permissions["acknowledge_incidents"])
+        self.assertTrue(permissions["acknowledge_incidents"])
+        self.assertTrue(permissions["silence_reminders"])
+        self.assertTrue(permissions["add_incident_notes"])
         self.assertEqual(self.client.get("/api/v1/private", base_url=self.public, headers=headers).status_code, 403)
         self.assertEqual(self.client.get("/api/v1/private", base_url=self.private).status_code, 401)
         self.assertEqual(self.client.put("/api/v1/report", base_url=self.public, headers=headers).status_code, 403)

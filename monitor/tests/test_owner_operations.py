@@ -364,11 +364,22 @@ class OwnerOperationTests(unittest.TestCase):
         self.assertEqual(set(original), {
             "schema_version", "alarm_revision", "alarms", "report_revision", "report",
         })
+        self.assertEqual(original["alarms"]["water_offline_delay_seconds"], 30)
+        self.assertEqual(original["alarms"]["water_offline_reminder_seconds"], 300)
+        self.assertEqual(original["alarms"]["water_offline_recovery_seconds"], 10)
+        self.assertIsNone(original["alarms"]["water_offline_reminder_limit"])
+        self.assertTrue(original["alarms"]["water_offline_enabled"])
+        self.assertTrue(original["alarms"]["water_fault_enabled"])
         self.assertEqual(original["alarms"]["high_water_in"], 12.5)
         self.assertEqual(original["alarms"]["critical_water_in"], 16.0)
         self.assertTrue(original["alarms"]["offline_enabled"])
-        payload = {key: value for key, value in original.items() if key != "schema_version"}
+        payload = {key: original[key] for key in (
+            "alarm_revision", "alarms", "report_revision", "report",
+        )}
         payload["alarms"]["high_enabled"] = False
+        payload["alarms"]["water_offline_enabled"] = False
+        payload["alarms"]["water_fault_enabled"] = False
+        payload["alarms"]["water_offline_reminder_limit"] = 3
         payload["report"]["enabled"] = True
         self.assertEqual(self.client.put(owner_url, base_url=public,
                          headers=proxy, json=payload).status_code, 401)
@@ -390,6 +401,9 @@ class OwnerOperationTests(unittest.TestCase):
         self.monitor.refresh_settings(self.monitor.next_settings_read)
         self.assertFalse(self.monitor.alarm.high_enabled)
         self.assertTrue(self.monitor.alarm.critical_enabled)
+        self.assertFalse(self.monitor.settings["water_offline_enabled"])
+        self.assertFalse(self.monitor.settings["water_fault_enabled"])
+        self.assertEqual(self.monitor.settings["water_offline_reminder_limit"], 3)
         notices = self.monitor.db.execute(
             "SELECT message FROM owner_activity_notices ORDER BY id"
         ).fetchall()

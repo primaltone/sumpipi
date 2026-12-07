@@ -59,7 +59,7 @@ def audit(db, incident_id, action):
 
 
 @blueprint.post("/incidents/<int:incident_id>/acknowledge")
-@require_owner
+@require_owner(public=True)
 def acknowledge(incident_id):
     try:
         with closing(connect()) as db:
@@ -106,7 +106,7 @@ def acknowledge(incident_id):
 
 
 @blueprint.post("/incidents/<int:incident_id>/notes")
-@require_owner
+@require_owner(public=True)
 def add_note(incident_id):
     if not request.is_json:
         return error(
@@ -169,7 +169,7 @@ def add_note(incident_id):
 
 
 @blueprint.get("/incidents/<int:incident_id>/notes")
-@require_owner
+@require_owner(public=True)
 def get_notes(incident_id):
     try:
         with closing(connect()) as db:
@@ -212,7 +212,7 @@ from monitor.app import reminder_silence
 
 
 @blueprint.post("/incidents/<int:incident_id>/silence")
-@require_owner
+@require_owner(public=True)
 def silence(incident_id):
     payload = request.get_json(silent=True)
 
@@ -255,7 +255,7 @@ def silence(incident_id):
 
 
 @blueprint.post("/incidents/<int:incident_id>/resume")
-@require_owner
+@require_owner(public=True)
 def resume(incident_id):
     try:
         with closing(connect()) as db:
@@ -280,7 +280,7 @@ def resume(incident_id):
 
 
 @blueprint.get("/incidents/<int:incident_id>/silence")
-@require_owner
+@require_owner(public=True)
 def silence_status(incident_id):
     import time
 
@@ -366,7 +366,7 @@ def update_alarm_settings():
             ):
                 return error("alarm_settings_conflict", "Settings changed. Reload before saving.", 409)
 
-            alarms = payload["alarms"]
+            alarms = {**previous_alarms, **payload["alarms"]}
             if alarms != previous_alarms:
                 alarm_revision = alarm_settings.write(db, alarms, incidents.timestamp())
                 details = [

@@ -23,8 +23,6 @@ ROOT = Path.home() / "data"
 DATABASE = ROOT / "sumppi-alarms.db"
 
 POLL_SECONDS = 0.2
-LOSS_SECONDS = 30
-RECOVERY_SECONDS = 10
 REMINDER_SECONDS = 300
 
 PRIORITIES = {
@@ -39,6 +37,16 @@ PRIORITIES = {
     "monitoring_restored": "default",
     "environment_offline": "high",
     "environment_restored": "default",
+}
+
+
+ALERT_SWITCHES = {
+    "monitoring_unavailable": "water_offline_enabled",
+    "monitoring_reminder": "water_offline_enabled",
+    "monitoring_restored": "water_offline_enabled",
+    "sensor_fault": "water_fault_enabled",
+    "sensor_fault_reminder": "water_fault_enabled",
+    "sensor_recovery": "water_fault_enabled",
 }
 
 
@@ -115,6 +123,7 @@ class Monitor:
         self.bad_since = None
         self.good_since = None
         self.last_loss_event = None
+        self.loss_reminders = 0
 
         self.status = "starting"
         self.height = None
@@ -154,9 +163,8 @@ class Monitor:
             )
 
             if self.unavailable:
-                self.last_loss_event = (
-                    now - REMINDER_SECONDS
-                )
+                self.last_loss_event = now
+                self.loss_reminders = state.get("water_offline_reminders_sent", 0)
 
     def refresh_settings(self, now):
         if now < self.next_settings_read:
@@ -202,6 +210,7 @@ class Monitor:
             "water_alarm": self.alarm.state.value,
             "sensor_fault": self.quality.fault_active,
             "monitoring_unavailable": self.unavailable,
+            "water_offline_reminders_sent": self.loss_reminders,
             "sensor_status": self.status,
             "environment_offline": self.environment_offline,
             "water_height_in": self.height,
@@ -368,9 +377,11 @@ class Monitor:
                 if (
                     self.unavailable
                     and now - self.good_since
-                        >= RECOVERY_SECONDS
+                        >= self.settings["water_offline_recovery_seconds"]
                 ):
                     self.unavailable = False
+                    self.loss_reminders = 0
+                    self.last_loss_event = None
                     events.append("monitoring_restored")
 
         else:
@@ -381,20 +392,24 @@ class Monitor:
 
             if (
                 not self.unavailable
-                and now - self.bad_since >= LOSS_SECONDS
+                and now - self.bad_since >= self.settings["water_offline_delay_seconds"]
             ):
                 self.unavailable = True
                 self.last_loss_event = now
                 events.append("monitoring_unavailable")
 
-            elif (
-                self.unavailable
-                and self.last_loss_event is not None
-                and now - self.last_loss_event
-                    >= REMINDER_SECONDS
-            ):
-                self.last_loss_event = now
-                events.append("monitoring_reminder")
+            else:
+                limit = self.settings["water_offline_reminder_limit"]
+                if (
+                    self.unavailable
+                    and self.settings["water_offline_enabled"]
+                    and self.last_loss_event is not None
+                    and now - self.last_loss_event >= self.settings["water_offline_reminder_seconds"]
+                    and (limit is None or self.loss_reminders < limit)
+                ):
+                    self.last_loss_event = now
+                    self.loss_reminders += 1
+                    events.append("monitoring_reminder")
 
         if not usable_input or changed:
             result = self.quality.evaluate(
@@ -433,7 +448,10 @@ class Monitor:
                 )
 
         if events or now - self.last_save >= 5:
-            self.save(events)
+            self.save([
+                event for event in events
+                if event not in ALERT_SWITCHES or self.settings[ALERT_SWITCHES[event]]
+            ])
 
         return events
 

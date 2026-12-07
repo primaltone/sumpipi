@@ -13,19 +13,41 @@ def defaults():
         "high_enabled": True,
         "critical_enabled": True,
         "offline_enabled": True,
+        "water_offline_enabled": True,
+        "water_fault_enabled": True,
+        "water_offline_delay_seconds": 30,
+        "water_offline_recovery_seconds": 10,
+        "water_offline_reminder_seconds": 300,
+        "water_offline_reminder_limit": None,
         "offline_minutes": 60,
     }
 
 
 def validate(settings, base):
-    if not isinstance(settings, dict) or settings.keys() != defaults().keys():
+    switches = ("water_offline_enabled", "water_fault_enabled")
+    keys = set(defaults())
+    legacy = {"high_water_in", "critical_water_in", "high_enabled",
+              "critical_enabled", "offline_enabled", "offline_minutes"}
+    if not isinstance(settings, dict) or not legacy <= settings.keys() <= keys:
         raise ValueError("Provide all alarm settings.")
-    for key in ("high_enabled", "critical_enabled", "offline_enabled"):
+    settings = {**defaults(), **settings}
+    for key in ("high_enabled", "critical_enabled", "offline_enabled", *switches):
         if type(settings[key]) is not bool:
             raise ValueError("Alarm switches must be enabled or disabled.")
     minutes = settings["offline_minutes"]
     if type(minutes) is not int or not 10 <= minutes <= 1440:
         raise ValueError("Offline delay must be between 10 and 1440 minutes.")
+    for key, lower, upper, label in (
+        ("water_offline_delay_seconds", 5, 3600, "Water offline delay"),
+        ("water_offline_recovery_seconds", 5, 300, "Water recovery delay"),
+        ("water_offline_reminder_seconds", 60, 86400, "Water offline reminder interval"),
+    ):
+        value = settings[key]
+        if type(value) is not int or not lower <= value <= upper:
+            raise ValueError(f"{label} must be between {lower} and {upper} seconds.")
+    limit = settings["water_offline_reminder_limit"]
+    if limit is not None and (type(limit) is not int or not 0 <= limit <= 100):
+        raise ValueError("Water offline reminder limit must be indefinite or 0 to 100.")
     return replace(base, high_water_in=settings["high_water_in"],
                    critical_water_in=settings["critical_water_in"])
 
@@ -44,7 +66,7 @@ def read(db, base=None):
         if row is not None:
             settings = json.loads(row[1])
             validate(settings, base)
-            return row[0], settings
+            return row[0], {**defaults(), **settings}
 
     return 0, defaults()
 
